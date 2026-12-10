@@ -106,6 +106,16 @@ h2 span { color: var(--green); }
 .text-button { margin-top: 16px; padding: 5px; color: #b9c3b5; border: 0; background: none; cursor: pointer; font-size: 11px; }
 .text-button:hover { color: white; }
 .mobile-controls { display: none; }
+#app.has-touch-input .mobile-controls { position: absolute; z-index: 4; right: 17px; bottom: 96px; left: 17px; display: flex; align-items: end; justify-content: space-between; pointer-events: none; }
+#app.has-touch-input[data-keyboard-input="false"] kbd { display: none; }
+#app.has-touch-input #fire-tool { display: none !important; }
+#app.has-touch-input .d-pad, #app.has-touch-input .mobile-actions { pointer-events: auto; }
+#app.has-touch-input .d-pad { display: grid; gap: 3px; justify-items: center; }
+#app.has-touch-input .d-pad > div { display: flex; gap: 3px; }
+#app.has-touch-input .mobile-controls button { width: 48px; height: 48px; color: white; border: 1px solid rgba(238,245,226,.3); border-radius: 9px; background: rgba(25,41,30,.8); touch-action: none; user-select: none; }
+#app.has-touch-input .mobile-actions { display: flex; flex-direction: column; gap: 6px; align-items: end; }
+#app.has-touch-input .mobile-actions button { width: 62px; height: 44px; font-family: "DM Mono", monospace; font-size: 10px; }
+#app.has-touch-input .mobile-actions .mobile-jump { width: 70px; height: 52px; color: #203024; border-color: transparent; background: #c5df90; }
 .game-bottom { justify-content: space-between; align-items: end; }
 .field-actions { display: flex; align-items: end; gap: 10px; }
 .field-shop-button { min-width: 150px; min-height: 68px; color: #172418; background: #c2df8d; box-shadow: 0 8px 28px rgba(12,24,15,.35); }
@@ -167,7 +177,6 @@ h2 span { color: var(--green); }
   .button-fire { min-height: 35px; }
   .toast { top: 112px; max-width: calc(100vw - 32px); overflow: hidden; font-size: 10px; text-overflow: ellipsis; }
   .mobile-controls { position: absolute; right: 17px; bottom: 96px; left: 17px; display: flex; align-items: end; justify-content: space-between; pointer-events: none; }
-  .button-fire:not(.is-hidden) { position: absolute; bottom: 72px; left: 50%; transform: translateX(-50%); }
   .d-pad, .mobile-actions { pointer-events: auto; }
   .d-pad { display: grid; gap: 3px; justify-items: center; }
   .d-pad > div { display: flex; gap: 3px; }

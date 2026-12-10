@@ -78,3 +78,67 @@ test("walking movement detects and blocks entry into ponds", () => {
   assert.deepEqual(collision.position, from);
   field.dispose();
 });
+
+test("pond traversal is allowed for protected movement", () => {
+  const scene = new THREE.Scene();
+  const field = new GrassField(scene);
+  let pondChunk;
+  for (let x = -12; x <= 12 && !pondChunk; x += 1) {
+    for (let z = -12; z <= 12 && !pondChunk; z += 1) {
+      if (field.biomeAt(new THREE.Vector3(x * 48, 0, z * 48)) === "pond") pondChunk = { x, z };
+    }
+  }
+  assert.ok(pondChunk);
+  field.updateAround(new THREE.Vector3(pondChunk.x * 48 + 24, 0, pondChunk.z * 48 + 24));
+  let pondCenter;
+  scene.traverse((object) => {
+    if (!pondCenter && object instanceof THREE.Mesh && object.geometry instanceof THREE.CircleGeometry) {
+      pondCenter = object.position.clone();
+    }
+  });
+  assert.ok(pondCenter);
+  const from = pondCenter.clone().add(new THREE.Vector3(8, 0, 0));
+  const collision = field.resolveMovement(from, pondCenter, 0.42, true);
+  assert.equal(collision.pond, false);
+  assert.deepEqual(collision.position, pondCenter);
+  field.dispose();
+});
+
+test("upgraded movement can break rocks and trees", () => {
+  const scene = new THREE.Scene();
+  const field = new GrassField(scene);
+  field.updateAround(new THREE.Vector3());
+  let rock;
+  scene.traverse((object) => {
+    if (!rock && object instanceof THREE.Mesh && object.geometry instanceof THREE.DodecahedronGeometry) rock = object;
+  });
+  assert.ok(rock);
+  const rockId = rock.id;
+  const target = rock.position.clone();
+  const from = target.clone().add(new THREE.Vector3(2, 0, 0));
+  const collision = field.resolveMovement(from, target, 0.42, false, true);
+  assert.equal(collision.pond, false);
+  assert.deepEqual(collision.position, target);
+  assert.equal(scene.getObjectById(rockId), undefined);
+  field.dispose();
+});
+
+test("forest biome chunks generate many more trees than open chunks", () => {
+  const scene = new THREE.Scene();
+  const field = new GrassField(scene);
+  let forestChunk;
+  for (let x = -12; x <= 12 && !forestChunk; x += 1) {
+    for (let z = -12; z <= 12 && !forestChunk; z += 1) {
+      if (field.biomeAt(new THREE.Vector3(x * 48, 0, z * 48)) === "forest") forestChunk = { x, z };
+    }
+  }
+  assert.ok(forestChunk);
+  field.updateAround(new THREE.Vector3(forestChunk.x * 48 + 24, 0, forestChunk.z * 48 + 24));
+  let trees = 0;
+  scene.traverse((object) => {
+    if (object instanceof THREE.Mesh && object.geometry instanceof THREE.CylinderGeometry
+      && object.geometry.parameters.height === 2.2) trees += 1;
+  });
+  assert.ok(trees >= 28, `expected a dense forest, found ${trees} tree trunks`);
+  field.dispose();
+});

@@ -133,6 +133,18 @@ export class ShopIconGallery {
         add(new THREE.BoxGeometry(0.42, 0.2, 1.1), "#c88b55", new THREE.Vector3(side * 0.3, -0.1, 0));
         add(new THREE.BoxGeometry(0.08, 0.12, 0.56), "#e3d19c", new THREE.Vector3(side * 0.3, 0.04, 0));
       }
+    } else if (id === "floats") {
+      for (const side of [-1, 1]) {
+        add(new THREE.TorusGeometry(0.4, 0.14, 8, 16), "#77c8d0", new THREE.Vector3(side * 0.42, 0, 0));
+      }
+    } else if (id === "mower") {
+      add(new THREE.BoxGeometry(1.35, 0.45, 1.25), "#73964c", new THREE.Vector3(0, -0.05, 0.2));
+      add(new THREE.BoxGeometry(0.08, 0.9, 0.08), "#59645b", new THREE.Vector3(0, 0.5, -0.72), new THREE.Euler(-0.4, 0, 0));
+      this.addWheels(group, material, 1.05, 1.35);
+    } else if (id === "plower") {
+      add(new THREE.BoxGeometry(1.45, 0.7, 1.5), "#c78042", new THREE.Vector3(0, 0, -0.1));
+      add(new THREE.CylinderGeometry(0.38, 0.38, 1.45, 14), "#59645b", new THREE.Vector3(0, -0.28, 0.9), new THREE.Euler(Math.PI / 2, 0, Math.PI / 2));
+      this.addWheels(group, material, 1.65, 1.3);
     } else {
       add(new THREE.BoxGeometry(1.3, 0.12, 1.3), "#604c36", new THREE.Vector3(0, -0.25, 0));
       for (let index = 0; index < 5; index += 1) {
