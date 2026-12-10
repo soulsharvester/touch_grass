@@ -16,36 +16,46 @@
           <h1>Touch<br /><span>Grass.</span></h1>
           <button id="new-game" class="button button-primary">Step outside <span>↗</span></button>
         </div>
-        <div class="menu-stamp">FIELD<br />NO. 001</div>
+      </section>
+
+      <section id="cutscene-screen" class="screen cutscene-screen is-hidden" aria-label="Opening cutscene">
+        <div id="dialogue-box" class="dialogue-box"><strong id="dialogue-name">Mum</strong><p id="dialogue-text">You've spent enough time inside. Go outside and touch some grass!</p></div>
+      </section>
+
+      <section id="death-screen" class="screen death-screen is-hidden">
+        <h2>You sank into the pond.</h2><button id="restart-game" class="button button-primary">Start again</button>
       </section>
 
       <section id="loading-screen" class="screen loading-screen is-hidden">
-        <div class="loading-mark">✳</div>
         <p>GROWING YOUR PATCH</p>
         <div class="loading-line"><span></span></div>
       </section>
 
       <section id="game-ui" class="is-hidden">
         <header class="topbar">
-          <a class="wordmark" href="#" aria-label="Touch Grass"><span class="wordmark-icon">✳</span> touch grass</a>
+          <a class="wordmark" href="#" aria-label="Touch Grass"><span class="wordmark-icon">✳</span></a>
           <div class="stats">
             <div class="stat"><span class="stat-label">YOUR HARVEST</span><span id="blade-count" class="stat-value">0 <span class="blade-icon">✳</span></span></div>
             <div class="stat stat-time"><span class="stat-label">TIME OUTSIDE</span><span id="time-played" class="stat-value">00:00</span></div>
           </div>
           <div class="top-actions">
             <button id="perspective-toggle" class="view-button" aria-label="Switch to first-person view">1ST <kbd>P</kbd></button>
-            <button id="shop-open" class="button button-shop"><span>＋</span> Field shop</button>
             <button id="pause-game" class="icon-button" aria-label="Pause game">Ⅱ</button>
           </div>
         </header>
 
         <div class="world-label"><span class="live-dot"></span> THE OPEN FIELD <span id="vehicle-badge" class="vehicle-badge is-hidden">ROAD TRIP</span></div>
+        <div id="farm-rate" class="farm-rate is-hidden" aria-live="polite"></div>
         <div id="first-person-hud" class="first-person-hud is-hidden" aria-hidden="true">
           <div class="crosshair"><span></span><i></i></div>
         </div>
         <div id="toast" class="toast" role="status"></div>
         <div class="game-bottom">
-          <button id="fire-tool" class="button button-fire is-hidden">Fire grass popper <kbd>F</kbd></button>
+          <button id="fire-tool" class="button button-fire is-hidden">Fire grass penetrator <kbd>F</kbd></button>
+          <div class="field-actions">
+            <button id="shop-open" class="button field-shop-button"><span class="field-shop-icon">✳</span><strong>FIELD SHOP</strong></button>
+            <button id="inventory-open" class="button inventory-button"><strong>INVENTORY</strong></button>
+          </div>
         </div>
         <div id="mobile-controls" class="mobile-controls" aria-label="Movement controls">
           <div class="d-pad">
@@ -60,6 +70,13 @@
         <div class="shop-card">
           <div class="modal-heading"><div><div class="eyebrow">TOOLS FOR THE TRAIL</div><h2 id="shop-title">Field shop<span>.</span></h2></div><button class="icon-button modal-close" data-close="shop" aria-label="Close shop">×</button></div>
           <div id="shop-items" class="shop-items"></div>
+        </div>
+      </section>
+
+      <section id="inventory-panel" class="modal is-hidden" role="dialog" aria-modal="true" aria-labelledby="inventory-title">
+        <div class="inventory-card">
+          <div class="modal-heading"><div><div class="eyebrow">YOUR LOADOUT</div><h2 id="inventory-title">Inventory<span>.</span></h2></div><button class="icon-button modal-close" data-close="inventory" aria-label="Close inventory">×</button></div>
+          <div id="inventory-items" class="inventory-items"></div>
         </div>
       </section>
 
