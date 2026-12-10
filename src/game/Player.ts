@@ -8,10 +8,12 @@ export class Player {
   private readonly car = new THREE.Group();
   private readonly gunner = new THREE.Group();
   private readonly tank = new THREE.Group();
+  private readonly bus = new THREE.Group();
   private readonly vehicles: Record<VehicleId, THREE.Group> = {
     car: this.car,
     gunner: this.gunner,
     tank: this.tank,
+    bus: this.bus,
   };
   private readonly direction = new THREE.Vector3(0, 0, -1);
   private readonly velocity = new THREE.Vector3();
@@ -30,6 +32,12 @@ export class Player {
   private equipped: ToolId | null = null;
   private walkTime = 0;
   private punchElapsed = -1;
+  private growthLevel = 0;
+  private busElapsed = 0;
+  private vehicleSpeedMultiplier = 1;
+  private punchSpeedMultiplier = 1;
+  private walkSpeedMultiplier = 1;
+  private sinkingElapsed = -1;
 
   constructor(scene: THREE.Scene) {
     this.createAvatar();
@@ -42,6 +50,7 @@ export class Player {
     this.createCar();
     this.createGunner();
     this.createTank();
+    this.createBus();
     this.root.add(this.avatar, ...Object.values(this.vehicles));
     scene.add(this.root);
     this.applyEquipment();
@@ -87,6 +96,11 @@ export class Player {
     return this.velocity.length();
   }
 
+  get collisionRadius(): number {
+    if (this.driving) return this.vehicleKind === "bus" ? 1.55 : this.vehicleKind === "tank" ? 1.1 : 0.9;
+    return 0.42 * this.avatar.scale.x;
+  }
+
   setTool(tool: ToolId | null): void {
     this.equipped = tool;
     if (this.driving && !this.vehicleKind) this.driving = false;
@@ -94,9 +108,54 @@ export class Player {
     this.updateVisibility();
   }
 
+  setGrowth(level: number): void {
+    this.growthLevel = Math.max(0, level);
+    const scale = 1 + this.growthLevel * 0.14;
+    this.avatar.scale.setScalar(scale);
+  }
+
+  setVehicleSpeedMultiplier(multiplier: number): void {
+    this.vehicleSpeedMultiplier = Math.max(1, multiplier);
+  }
+
+  setPunchSpeedMultiplier(multiplier: number): void {
+    this.punchSpeedMultiplier = Math.max(1, multiplier);
+  }
+
+  setWalkSpeedMultiplier(multiplier: number): void {
+    this.walkSpeedMultiplier = Math.max(1, multiplier);
+  }
+
+  constrainPosition(position: THREE.Vector3): void {
+    const oldX = this.root.position.x;
+    const oldZ = this.root.position.z;
+    this.root.position.x = position.x;
+    this.root.position.z = position.z;
+    if (Math.abs(position.x - oldX) < 0.0001) this.velocity.x = 0;
+    if (Math.abs(position.z - oldZ) < 0.0001) this.velocity.z = 0;
+  }
+
+  beginSinking(): void {
+    this.sinkingElapsed = 0;
+    this.verticalSpeed = 0;
+    this.velocity.set(0, 0, 0);
+  }
+
+  updateSinking(delta: number): boolean {
+    if (this.sinkingElapsed < 0) return false;
+    this.sinkingElapsed += delta;
+    this.root.position.y = -Math.min(this.sinkingElapsed * 1.45, 1.9);
+    this.root.rotation.x = THREE.MathUtils.lerp(0, 0.16, Math.min(this.sinkingElapsed / 1.2, 1));
+    return this.sinkingElapsed >= 1.4;
+  }
+
   setFirstPerson(firstPerson: boolean): void {
     this.firstPerson = firstPerson;
     this.updateVisibility();
+  }
+
+  setVisible(visible: boolean): void {
+    this.root.visible = visible;
   }
 
   punch(): void {
@@ -119,9 +178,8 @@ export class Player {
       this.root.rotation.y = Math.atan2(moveX, moveZ);
     }
 
-    const speed = this.driving
-      ? this.vehicleKind === "tank" ? 9 : this.vehicleKind === "gunner" ? 13 : 15
-      : 7;
+    const baseVehicleSpeed = (this.vehicleKind === "tank" ? 9 : this.vehicleKind === "gunner" ? 13 : this.vehicleKind === "bus" ? 11 : 15) * this.vehicleSpeedMultiplier;
+    const speed = this.driving ? baseVehicleSpeed : 7 * (1 + this.growthLevel * 0.08) * this.walkSpeedMultiplier;
     this.velocity.set(moveX * speed, 0, moveZ * speed);
     this.root.position.x += this.velocity.x * delta;
     this.root.position.z += this.velocity.z * delta;
@@ -143,9 +201,19 @@ export class Player {
     this.walkTime += delta * (this.driving ? 0 : this.speed);
     this.avatar.position.y = this.driving ? 0 : Math.abs(Math.sin(this.walkTime * 2.5)) * 0.045 * Math.min(this.speed, 1);
 
+    if (this.driving && this.vehicleKind === "bus") {
+      this.busElapsed += delta;
+      const cycle = this.busElapsed % 12;
+      if (cycle >= 6 && cycle < 8) this.bus.rotation.z = Math.min(1.35, (cycle - 6) * 0.68);
+      else this.bus.rotation.z *= Math.max(0, 1 - delta * 5);
+    } else {
+      this.busElapsed = 0;
+      this.bus.rotation.z *= Math.max(0, 1 - delta * 5);
+    }
+
     if (this.punchElapsed >= 0) {
       this.punchElapsed += delta;
-      const progress = Math.min(this.punchElapsed / 0.32, 1);
+      const progress = Math.min(this.punchElapsed / (0.32 / this.punchSpeedMultiplier), 1);
       const extension = Math.sin(progress * Math.PI) * 0.95;
       if (this.punchArm) {
         this.punchArm.position.z = 0.03 + extension;
@@ -173,7 +241,16 @@ export class Player {
     this.verticalSpeed = 0;
     this.grounded = true;
     this.walkTime = 0;
+    this.sinkingElapsed = -1;
+    this.root.rotation.x = 0;
     this.punchElapsed = -1;
+    this.growthLevel = 0;
+    this.vehicleSpeedMultiplier = 1;
+    this.punchSpeedMultiplier = 1;
+    this.walkSpeedMultiplier = 1;
+    this.busElapsed = 0;
+    this.bus.rotation.z = 0;
+    this.avatar.scale.setScalar(1);
     if (this.punchArm) {
       this.punchArm.position.z = 0.03;
       this.punchArm.rotation.x = 0;
@@ -402,6 +479,28 @@ export class Player {
     this.gunner.add(cannon);
   }
 
+  private createBus(): void {
+    const bodyMaterial = new THREE.MeshStandardMaterial({ color: "#d5a64a", roughness: 0.72 });
+    const glassMaterial = new THREE.MeshStandardMaterial({ color: "#b9d1c5", metalness: 0.12, roughness: 0.28 });
+    const tireMaterial = new THREE.MeshStandardMaterial({ color: "#293234", roughness: 0.95 });
+    const body = new THREE.Mesh(new THREE.BoxGeometry(2.05, 1.15, 4.2), bodyMaterial);
+    body.position.y = 1.05;
+    body.castShadow = true;
+    this.bus.add(body);
+    const windows = new THREE.Mesh(new THREE.BoxGeometry(1.82, 0.48, 3.7), glassMaterial);
+    windows.position.set(0, 1.45, 0);
+    this.bus.add(windows);
+    for (const side of [-1, 1]) {
+      for (const front of [-2, 0, 2]) {
+        const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.22, 12), tireMaterial);
+        wheel.rotation.z = Math.PI / 2;
+        wheel.position.set(side * 1.08, 0.42, front);
+        wheel.castShadow = true;
+        this.bus.add(wheel);
+      }
+    }
+  }
+
   private createTank(): void {
     const hullMaterial = new THREE.MeshStandardMaterial({ color: "#667c48", roughness: 0.82 });
     const trackMaterial = new THREE.MeshStandardMaterial({ color: "#303a33", roughness: 0.95 });
@@ -477,6 +576,6 @@ export class Player {
   }
 
   private isVehicle(tool: ToolId | null): tool is VehicleId {
-    return tool === "car" || tool === "gunner" || tool === "tank";
+    return tool === "car" || tool === "gunner" || tool === "tank" || tool === "bus";
   }
 }

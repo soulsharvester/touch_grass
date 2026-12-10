@@ -41,8 +41,7 @@ h1 span { color: var(--green); }
 .button-primary:hover { background: #d3eba6; }
 .button-primary span { font-size: 20px; }
 .menu-stamp { position: absolute; right: 7vw; bottom: 7vh; color: rgba(245,242,232,.55); font-family: "DM Mono", monospace; font-size: 10px; letter-spacing: .2em; line-height: 1.8; text-align: right; }
-.loading-screen { display: flex; flex-direction: column; align-items: center; justify-content: center; background: rgba(17, 30, 21, .94); }
-.loading-mark { color: var(--green); font-size: 47px; animation: spin 4s linear infinite; }
+.loading-screen { display: flex; flex-direction: column; align-items: center; justify-content: center; background: rgba(17, 30, 21, .34); backdrop-filter: blur(1px); pointer-events: none; }
 .loading-screen p { margin: 18px 0; color: #c7d2c3; font-family: "DM Mono", monospace; font-size: 10px; letter-spacing: .18em; }
 .loading-line { width: 120px; height: 2px; overflow: hidden; background: #354637; }
 .loading-line span { display: block; width: 45%; height: 100%; background: var(--green); animation: load 1s ease-in-out infinite alternate; }
@@ -50,6 +49,10 @@ h1 span { color: var(--green); }
 @keyframes load { to { transform: translateX(125%); } }
 
 .topbar { position: absolute; top: 0; right: 0; left: 0; display: flex; align-items: center; justify-content: space-between; height: 76px; padding: 0 4vw; background: linear-gradient(180deg, rgba(20,35,25,.75), transparent); }
+.stats { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); }
+.stats .stat-time { display: none; }
+#blade-count { font-size: 38px; line-height: 1; text-shadow: 0 3px 18px rgba(12,24,15,.55); }
+#blade-count .blade-icon { font-size: 29px; }
 .wordmark { color: #f2f0e6; font-family: "Space Grotesk", sans-serif; font-size: 17px; font-weight: 600; letter-spacing: -.04em; text-decoration: none; }
 .wordmark-icon { margin-right: 5px; color: var(--green); }
 .stats { display: flex; gap: 30px; }
@@ -103,6 +106,32 @@ h2 span { color: var(--green); }
 .text-button { margin-top: 16px; padding: 5px; color: #b9c3b5; border: 0; background: none; cursor: pointer; font-size: 11px; }
 .text-button:hover { color: white; }
 .mobile-controls { display: none; }
+.game-bottom { justify-content: space-between; align-items: end; }
+.field-actions { display: flex; align-items: end; gap: 10px; }
+.field-shop-button { min-width: 150px; min-height: 68px; color: #172418; background: #c2df8d; box-shadow: 0 8px 28px rgba(12,24,15,.35); }
+.field-shop-button strong { font-size: 13px; letter-spacing: .04em; }
+.field-shop-icon { display: grid; width: 38px; height: 38px; place-items: center; border-radius: 50%; background: #eef6c9; font-size: 24px; box-shadow: inset -5px -5px 12px rgba(91,126,60,.18); }
+.inventory-button { min-width: 118px; min-height: 68px; color: #eff5e9; border: 1px solid rgba(230,242,224,.28); background: rgba(25,41,30,.82); }
+.inventory-button strong { font-size: 11px; letter-spacing: .04em; }
+.inventory-card { width: min(620px, 100%); max-height: min(760px, 92vh); overflow-y: auto; padding: 30px; border: 1px solid rgba(224,235,214,.16); border-radius: 10px; background: #1a2a20; box-shadow: 0 25px 90px rgba(0,0,0,.25); }
+.inventory-items { display: grid; gap: 8px; }
+.inventory-item { display: grid; grid-template-columns: 43px 1fr auto; align-items: center; gap: 12px; padding: 10px; border: 1px solid rgba(228,237,221,.1); border-radius: 7px; background: rgba(255,255,255,.025); }
+.inventory-upgrades { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
+.upgrade-button { min-height: 30px; padding: 0 9px; color: #1f3023; border: 0; border-radius: 5px; background: #b5d47d; cursor: pointer; font-size: 9px; }
+.upgrade-button:disabled { color: #aab8a4; background: #303e32; cursor: default; }
+.inventory-empty { color: #a6b3a4; text-align: center; }
+.item-icon { perspective: 100px; text-shadow: 3px 3px 0 rgba(0,0,0,.18); transform: rotateY(-14deg) rotateX(8deg); }
+.cutscene-screen { display: grid; place-items: end center; background: transparent; pointer-events: auto; }
+.dialogue-box { position: absolute; left: 5vw; right: 5vw; bottom: 5vh; min-height: 120px; padding: 22px 28px; color: #172418; border: 4px solid #d8d2b6; border-radius: 8px; background: #f3efd9; box-shadow: 0 12px 35px rgba(0,0,0,.28); cursor: pointer; }
+.dialogue-box { pointer-events: auto; }
+.dialogue-box strong { color: #687b4c; font-size: 12px; letter-spacing: .12em; text-transform: uppercase; }
+.dialogue-box p { margin: 10px 0 0; font-size: 18px; font-weight: 600; }
+.death-screen { z-index: 20; display: grid; place-content: center; justify-items: center; gap: 24px; background: #2b302c; }
+.farm-rate { position: absolute; top: 62px; left: 50%; padding: 5px 9px; color: #e3f2c6; border: 1px solid rgba(230,242,224,.22); border-radius: 4px; background: rgba(25,41,30,.68); font-family: "DM Mono", monospace; font-size: 9px; letter-spacing: .08em; transform: translateX(-50%); }
+.shop-icon-renderer { position: fixed; inset: 0; z-index: 30; pointer-events: none; }
+.item-icon { color: transparent; }
+.is-fading-in { animation: game-fade-in .9s ease both; }
+@keyframes game-fade-in { from { opacity: 0; } to { opacity: 1; } }
 
 @media (max-width: 720px) {
   .menu-screen { align-items: center; padding: 11vw; background: linear-gradient(90deg, rgba(13, 27, 19, .9), rgba(13, 27, 19, .52)); }
@@ -121,10 +150,17 @@ h2 span { color: var(--green); }
   .top-actions { gap: 6px; }
   .icon-button { width: 34px; height: 34px; }
   .world-label { top: 82px; left: 17px; font-size: 8px; }
-  .game-bottom { right: 17px; bottom: 162px; left: 17px; justify-content: center; }
+  .game-bottom { right: 17px; bottom: 12px; left: 17px; justify-content: center; }
+  .field-actions { gap: 6px; }
+  .field-shop-button { min-width: 150px; min-height: 55px; gap: 9px; padding: 0 10px; }
+  .inventory-button { min-width: 118px; min-height: 55px; padding: 0 8px; }
+  .field-shop-icon { width: 31px; height: 31px; font-size: 20px; }
+  .field-shop-button strong { font-size: 11px; }
+  .inventory-button strong { font-size: 9px; }
   .button-fire { min-height: 35px; }
   .toast { top: 112px; max-width: calc(100vw - 32px); overflow: hidden; font-size: 10px; text-overflow: ellipsis; }
-  .mobile-controls { position: absolute; right: 17px; bottom: 19px; left: 17px; display: flex; align-items: end; justify-content: space-between; pointer-events: none; }
+  .mobile-controls { position: absolute; right: 17px; bottom: 96px; left: 17px; display: flex; align-items: end; justify-content: space-between; pointer-events: none; }
+  .button-fire:not(.is-hidden) { position: absolute; bottom: 72px; left: 50%; transform: translateX(-50%); }
   .d-pad, .mobile-actions { pointer-events: auto; }
   .d-pad { display: grid; gap: 3px; justify-items: center; }
   .d-pad > div { display: flex; gap: 3px; }

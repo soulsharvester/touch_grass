@@ -1,4 +1,10 @@
 import * as THREE from "three";
+import type { FieldBiome, FieldCollision } from "./types.js";
+
+interface Collider {
+  position: THREE.Vector3;
+  radius: number;
+}
 
 interface GrassBlade {
   x: number;
@@ -22,6 +28,10 @@ interface GrassChunk {
   ground: THREE.Mesh;
   grass: THREE.InstancedMesh;
   blades: GrassBlade[];
+  scenery: THREE.Group;
+  pond: THREE.Vector3 | null;
+  pondRadius: number;
+  colliders: Collider[];
 }
 
 export interface HarvestResult {
@@ -168,6 +178,69 @@ export class GrassField {
     return nearest.chunk.blades[nearest.index].position.clone();
   }
 
+  findPondNear(position: THREE.Vector3, radius = 2.2): boolean {
+    for (const chunk of this.chunks.values()) {
+      if (!chunk.pond) continue;
+      const dx = chunk.pond.x - position.x;
+      const dz = chunk.pond.z - position.z;
+      if (dx * dx + dz * dz < radius * radius) return true;
+    }
+    return false;
+  }
+
+  resolveMovement(from: THREE.Vector3, to: THREE.Vector3, playerRadius = 0.42): FieldCollision {
+    const movement = new THREE.Vector2(to.x - from.x, to.z - from.z);
+    for (const chunk of this.chunks.values()) {
+      if (!chunk.pond) continue;
+      const pondCenter = new THREE.Vector2(chunk.pond.x, chunk.pond.z);
+      const start = new THREE.Vector2(from.x, from.z);
+      const segmentLengthSquared = movement.lengthSq();
+      const t = segmentLengthSquared === 0
+        ? 0
+        : THREE.MathUtils.clamp(pondCenter.clone().sub(start).dot(movement) / segmentLengthSquared, 0, 1);
+      const nearest = start.addScaledVector(movement, t);
+      const safeRadius = chunk.pondRadius + playerRadius;
+      if (nearest.distanceToSquared(pondCenter) <= safeRadius * safeRadius) {
+        return { position: from.clone(), pond: true };
+      }
+    }
+
+    const isBlocked = (position: THREE.Vector3): boolean => {
+      for (const chunk of this.chunks.values()) {
+        for (const collider of chunk.colliders) {
+          const safeRadius = collider.radius + playerRadius;
+          const dx = position.x - collider.position.x;
+          const dz = position.z - collider.position.z;
+          if (dx * dx + dz * dz < safeRadius * safeRadius) return true;
+        }
+      }
+      return false;
+    };
+
+    if (!isBlocked(to)) return { position: to.clone(), pond: false };
+    const xOnly = new THREE.Vector3(to.x, to.y, from.z);
+    const zOnly = new THREE.Vector3(from.x, to.y, to.z);
+    const canMoveX = !isBlocked(xOnly);
+    const canMoveZ = !isBlocked(zOnly);
+    if (canMoveX && canMoveZ) {
+      return {
+        position: xOnly.distanceToSquared(to) < zOnly.distanceToSquared(to) ? xOnly : zOnly,
+        pond: false,
+      };
+    }
+    if (canMoveX) return { position: xOnly, pond: false };
+    if (canMoveZ) return { position: zOnly, pond: false };
+    return { position: from.clone(), pond: false };
+  }
+
+  biomeAt(position: THREE.Vector3): FieldBiome {
+    const chunkX = Math.floor(position.x / CHUNK_SIZE);
+    const chunkZ = Math.floor(position.z / CHUNK_SIZE);
+    const seed = this.hashCoordinates(chunkX, chunkZ);
+    if (seed % 17 === 0) return "pond";
+    return seed % 9 === 0 ? "savannah" : "open";
+  }
+
   clear(): void {
     for (const chunk of this.chunks.values()) {
       this.removeChunk(chunk);
@@ -187,6 +260,7 @@ export class GrassField {
     const random = this.seededRandom(seed);
     const baseX = chunkX * CHUNK_SIZE;
     const baseZ = chunkZ * CHUNK_SIZE;
+    const savannah = seed % 9 === 0;
     const groundMaterial = new THREE.MeshStandardMaterial({
       color: random() > 0.5 ? "#416c48" : "#3e6845",
       roughness: 1,
@@ -231,17 +305,80 @@ export class GrassField {
 
       blades.push(blade);
       this.setBladeMatrix(grass, index, blade);
-      grass.setColorAt(index, new THREE.Color().setHSL(0.28 + random() * 0.06, 0.42, 0.44 + random() * 0.18));
+      grass.setColorAt(index, new THREE.Color().setHSL(savannah ? 0.17 + random() * 0.035 : 0.28 + random() * 0.06, 0.42, 0.44 + random() * 0.18));
     }
 
     grass.instanceMatrix.needsUpdate = true;
     if (grass.instanceColor) grass.instanceColor.needsUpdate = true;
-    this.scene.add(ground, grass);
-    this.chunks.set(key, { ground, grass, blades });
+    const scenery = new THREE.Group();
+    let pond: THREE.Vector3 | null = null;
+    const colliders: Collider[] = [];
+    const randomGroundPosition = (): THREE.Vector3 => {
+      let candidate = new THREE.Vector3();
+      for (let attempt = 0; attempt < 12; attempt += 1) {
+        candidate.set(baseX + random() * CHUNK_SIZE, 0, baseZ + random() * CHUNK_SIZE);
+        if (chunkX !== 0 || chunkZ !== 0 || candidate.x * candidate.x + candidate.z * candidate.z >= 36) break;
+      }
+      return candidate;
+    };
+    if (savannah) {
+      groundMaterial.color.set("#b09a62");
+      grass.instanceColor?.setUsage(THREE.DynamicDrawUsage);
+    }
+
+    for (let i = 0; i < 8 + (seed % 5); i += 1) {
+      const rock = new THREE.Mesh(
+        new THREE.DodecahedronGeometry(0.28 + random() * 0.55, 0),
+        new THREE.MeshStandardMaterial({ color: savannah ? "#7c7462" : "#748078", roughness: 0.95 }),
+      );
+      const rockRadius = 0.28 + random() * 0.55;
+      rock.position.copy(randomGroundPosition()).setY(rockRadius / 2);
+      rock.rotation.set(random(), random(), random());
+      rock.castShadow = true;
+      scenery.add(rock);
+      colliders.push({ position: rock.position.clone(), radius: rockRadius });
+    }
+    for (let i = 0; i < 2 + (seed % 3); i += 1) {
+      const trunk = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.18, 0.28, 2.2, 8),
+        new THREE.MeshStandardMaterial({ color: savannah ? "#76543a" : "#69543c", roughness: 1 }),
+      );
+      trunk.position.copy(randomGroundPosition()).setY(1.1);
+      trunk.castShadow = true;
+      scenery.add(trunk);
+      colliders.push({ position: trunk.position.clone(), radius: 0.52 });
+      const crown = new THREE.Mesh(
+        new THREE.ConeGeometry(1.1 + random() * 0.45, 2.2, 7),
+        new THREE.MeshStandardMaterial({ color: savannah ? "#7d7b3e" : "#66814e", roughness: 1 }),
+      );
+      crown.position.set(trunk.position.x, 2.8, trunk.position.z);
+      crown.castShadow = true;
+      scenery.add(crown);
+    }
+    const pondRadius = 5;
+    if (seed % 17 === 0) {
+      pond = new THREE.Vector3(baseX + 24 + (random() - 0.5) * 14, 0.03, baseZ + 24 + (random() - 0.5) * 14);
+      const water = new THREE.Mesh(
+        new THREE.CircleGeometry(pondRadius, 24),
+        new THREE.MeshStandardMaterial({ color: "#58a3a8", roughness: 0.18, metalness: 0.1, transparent: true, opacity: 0.9 }),
+      );
+      water.rotation.x = -Math.PI / 2;
+      water.position.copy(pond);
+      scenery.add(water);
+    }
+    this.scene.add(ground, grass, scenery);
+    this.chunks.set(key, { ground, grass, blades, scenery, pond, pondRadius, colliders });
   }
 
   private removeChunk(chunk: GrassChunk): void {
-    this.scene.remove(chunk.ground, chunk.grass);
+    this.scene.remove(chunk.ground, chunk.grass, chunk.scenery);
+    chunk.scenery.traverse((object) => {
+      if (object instanceof THREE.Mesh) {
+        object.geometry.dispose();
+        const materials = Array.isArray(object.material) ? object.material : [object.material];
+        for (const material of materials) material.dispose();
+      }
+    });
     chunk.grass.dispose();
     for (const material of Array.isArray(chunk.ground.material) ? chunk.ground.material : [chunk.ground.material]) {
       material.dispose();
