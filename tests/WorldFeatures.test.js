@@ -3,6 +3,7 @@ import test from "node:test";
 import * as THREE from "three";
 import { FarmSystem } from "../src/game/FarmSystem.ts";
 import { GrassField } from "../src/game/GrassField.ts";
+import { OpeningCutscene } from "../src/game/OpeningCutscene.ts";
 
 test("farms produce passive grass at their biome rate and clear cleanly", () => {
   const scene = new THREE.Scene();
@@ -17,6 +18,22 @@ test("farms produce passive grass at their biome rate and clear cleanly", () => 
   assert.equal(farms.count, 0);
   assert.equal(farms.productionPerMinute, 0);
   assert.equal(farms.update(60), 0);
+});
+
+test("ending cutscene completes the return-home animation", () => {
+  const scene = new THREE.Scene();
+  const cutscene = new OpeningCutscene(scene);
+  cutscene.startEnding();
+  assert.equal(scene.children.some((object) => object.visible && object instanceof THREE.Group), true);
+
+  let completed = false;
+  for (let frame = 0; frame < 25; frame += 1) {
+    completed = cutscene.updateEnding(0.2);
+    if (completed) break;
+  }
+  assert.equal(completed, true);
+  cutscene.hide();
+  cutscene.dispose();
 });
 
 test("field movement stops before rocks instead of passing through them", () => {

@@ -10,18 +10,19 @@ import { UI } from "./UI.js";
 import type { GameCallbacks, ShopItem, ToolId, VehicleId, WeaponKind, UpgradeLevel } from "./types.js";
 
 const SHOP_CATALOG = ([
-  { id: "gloves", name: "Garden gloves", price: 20, description: "Punch through a bigger patch with a little extra force." },
-  { id: "shears", name: "Big snippers", price: 15, description: "A wider reach and more blades for every sweep." },
-  { id: "sandals", name: "Trail sandals", price: 20, description: "Walk faster, with upgrades up to eight times your normal speed." },
-  { id: "food", name: "Field food", price: 50, description: "Grow larger each time you collect a serving." },
-  { id: "blaster", name: "Grass penetrator", price: 10, description: "Fire a faster spread of grass-clearing shots." },
-  { id: "rocket", name: "Rocket launcher", price: 20, description: "A flying rocket clears a wide patch on impact." },
-  { id: "farm", name: "Field farm", price: 50, description: "Plant a farm for passive grass income. Farms can be stacked." },
-  { id: "car", name: "Little red car", price: 80, description: "Hop in for a faster ride and a seriously wide mow." },
-  { id: "gunner", name: "Grass rover", price: 15, description: "A quick car with a mounted grass blaster." },
-  { id: "tank", name: "Field tank", price: 25, description: "A sturdy ride with a mounted rocket launcher." },
-  { id: "bus", name: "Double deca bus", price: 30, description: "A huge bus that can topple and clear a wide strip." },
+  { id: "gloves", name: "Garden gloves", price: 50, description: "Punch through a bigger patch with a little extra force." },
+  { id: "sandals", name: "Trail sandals", price: 500, description: "Walk faster, with upgrades up to eight times your normal speed." },
+  { id: "shears", name: "Big snippers", price: 2000, description: "A wider reach and more blades for every sweep." },
+  { id: "food", name: "Field food", price: 5000, description: "Grow larger each time you collect a serving." },
+  { id: "farm", name: "Field farm", price: 5000, description: "Plant a farm for passive grass income. Farms can be stacked." },
+  { id: "blaster", name: "Grass penetrator", price: 6000, description: "Fire a faster spread of grass-clearing shots." },
+  { id: "rocket", name: "Rocket launcher", price: 12000, description: "A flying rocket clears a wide patch on impact." },
+  { id: "car", name: "Little red car", price: 20000, description: "Hop in for a faster ride and a seriously wide mow." },
+  { id: "gunner", name: "Grass rover", price: 25000, description: "A quick car with a mounted grass blaster." },
+  { id: "bus", name: "Double deca bus", price: 40000, description: "A huge bus that can topple and clear a wide strip." },
+  { id: "tank", name: "Field tank", price: 50000, description: "A sturdy ride with a mounted rocket launcher." },
 ] satisfies Omit<ShopItem, "owned" | "pending" | "selected">[]).sort((a, b) => a.price - b.price);
+const GRASS_GOAL = 1_000_000_000;
 
 export class Game {
   private readonly scene = new THREE.Scene();
@@ -41,7 +42,7 @@ export class Game {
   private readonly pendingPurchases = new Map<ToolId, number>();
   private readonly upgrades = new Map<ToolId, UpgradeLevel>();
   private growthLevel = 0;
-  private state: "menu" | "loading" | "cutscene" | "playing" | "paused" | "sinking" | "dead" = "menu";
+  private state: "menu" | "loading" | "cutscene" | "playing" | "paused" | "sinking" | "dead" | "ending" | "ending-fade" = "menu";
   private equipped: ToolId | null = null;
   private blades = 0;
   private elapsed = 0;
@@ -50,6 +51,7 @@ export class Game {
   private firstPerson = false;
   private animationFrame = 0;
   private previousHudUpdate = 0;
+  private endingFadeElapsed = 0;
   private lastFrameTime = performance.now();
 
   constructor(private readonly mount: HTMLElement) {
@@ -231,6 +233,32 @@ export class Game {
   private finishCutscene(): void {
     if (this.state !== "cutscene") return;
     this.openingCutscene.beginExit();
+  }
+
+  private beginEnding(): void {
+    if (this.state !== "playing") return;
+    this.state = "ending";
+    this.endingFadeElapsed = 0;
+    this.clearKeys();
+    this.field.clear();
+    this.drone.clear();
+    this.farms.clear();
+    this.projectiles.clear();
+    this.firstPerson = false;
+    this.player.setFirstPerson(false);
+    this.player.setVisible(false);
+    this.openingCutscene.startEnding();
+    this.ui.showEnding();
+  }
+
+  private addGrass(amount: number): void {
+    if (amount <= 0 || this.state !== "playing") return;
+    this.blades += amount;
+    if (this.blades >= GRASS_GOAL) {
+      this.beginEnding();
+      return;
+    }
+    this.ui.updateHud(this.blades, this.elapsed, this.farms.productionPerMinute);
   }
 
   private quit(): void {
@@ -442,9 +470,8 @@ export class Game {
 
   private rewardForHarvest(result: { count: number; blades: number }): void {
     if (result.count === 0) return;
-    this.blades += result.blades;
-    this.ui.updateHud(this.blades, this.elapsed, this.farms.productionPerMinute);
-    this.ui.announce(`+${result.blades} blades · ${result.count} tufts cleared`);
+    this.addGrass(result.blades);
+    if (this.state === "playing") this.ui.announce(`+${result.blades} blades · ${result.count} tufts cleared`);
   }
 
   private toolActionLabel(): string | null {
@@ -497,6 +524,22 @@ export class Game {
       this.ui.showGame();
     }
 
+    if (this.state === "ending" && this.openingCutscene.updateEnding(delta)) {
+      this.state = "ending-fade";
+      this.endingFadeElapsed = 0;
+      this.ui.fadeEndingToMenu();
+    }
+
+    if (this.state === "ending-fade") {
+      this.endingFadeElapsed += delta;
+      if (this.endingFadeElapsed >= 0.9) {
+        this.openingCutscene.hide();
+        this.state = "menu";
+        this.lastFrameTime = now;
+        this.ui.showMenu(true);
+      }
+    }
+
     if (this.state === "sinking" && this.player.updateSinking(delta)) {
       this.state = "dead";
       this.ui.showDeath();
@@ -538,7 +581,7 @@ export class Game {
         this.field.updateRegrowth(now, delta);
         this.drone.update(delta, this.player.position);
         this.projectiles.update(delta);
-        this.blades += this.farms.update(delta);
+        this.addGrass(this.farms.update(delta));
       }
 
       if (this.state === "playing" && this.harvestCooldown <= 0) {
@@ -560,8 +603,8 @@ export class Game {
           result.blades = Math.round(result.blades * harvestMultiplier);
         }
         if (result.count > 0) {
-          this.blades += result.blades;
-          this.ui.announce(`+${result.blades} blades · ${result.count} tufts cleared`);
+          this.addGrass(result.blades);
+          if (this.state === "playing") this.ui.announce(`+${result.blades} blades · ${result.count} tufts cleared`);
           this.harvestCooldown = this.player.isDriving ? 0.34 : 0.42;
         } else {
           this.harvestCooldown = 0.12;
@@ -580,7 +623,7 @@ export class Game {
   };
 
   private updateCamera(delta: number): void {
-    if (this.state === "cutscene") {
+    if (this.state === "cutscene" || this.state === "ending" || this.state === "ending-fade") {
       this.camera.position.lerp(new THREE.Vector3(5.5, 4.2, 8.5), 1 - Math.exp(-delta * 2.4));
       this.camera.lookAt(this.openingCutscene.cameraTarget);
       return;
