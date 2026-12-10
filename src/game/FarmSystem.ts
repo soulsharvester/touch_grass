@@ -10,6 +10,7 @@ const FARM_RATES: Record<FieldBiome, number> = {
   open: 500,
   savannah: 1000,
   pond: 2000,
+  forest: 1500,
 };
 
 export class FarmSystem {

@@ -9,11 +9,16 @@ export class Player {
   private readonly gunner = new THREE.Group();
   private readonly tank = new THREE.Group();
   private readonly bus = new THREE.Group();
+  private readonly mower = new THREE.Group();
+  private readonly plower = new THREE.Group();
+  private plowerRoller: THREE.Mesh | null = null;
   private readonly vehicles: Record<VehicleId, THREE.Group> = {
     car: this.car,
     gunner: this.gunner,
     tank: this.tank,
     bus: this.bus,
+    mower: this.mower,
+    plower: this.plower,
   };
   private readonly direction = new THREE.Vector3(0, 0, -1);
   private readonly velocity = new THREE.Vector3();
@@ -51,6 +56,8 @@ export class Player {
     this.createGunner();
     this.createTank();
     this.createBus();
+    this.createMower();
+    this.createPlower();
     this.root.add(this.avatar, ...Object.values(this.vehicles));
     scene.add(this.root);
     this.applyEquipment();
@@ -178,7 +185,7 @@ export class Player {
       this.root.rotation.y = Math.atan2(moveX, moveZ);
     }
 
-    const baseVehicleSpeed = (this.vehicleKind === "tank" ? 9 : this.vehicleKind === "gunner" ? 13 : this.vehicleKind === "bus" ? 11 : 15) * this.vehicleSpeedMultiplier;
+    const baseVehicleSpeed = (this.vehicleKind === "mower" ? 4 : this.vehicleKind === "plower" ? 5 : this.vehicleKind === "tank" ? 9 : this.vehicleKind === "gunner" ? 13 : this.vehicleKind === "bus" ? 11 : 15) * this.vehicleSpeedMultiplier;
     const speed = this.driving ? baseVehicleSpeed : 7 * (1 + this.growthLevel * 0.08) * this.walkSpeedMultiplier;
     this.velocity.set(moveX * speed, 0, moveZ * speed);
     this.root.position.x += this.velocity.x * delta;
@@ -209,6 +216,9 @@ export class Player {
     } else {
       this.busElapsed = 0;
       this.bus.rotation.z *= Math.max(0, 1 - delta * 5);
+    }
+    if (this.driving && this.vehicleKind === "plower" && this.plowerRoller) {
+      this.plowerRoller.rotation.x += this.speed * delta;
     }
 
     if (this.punchElapsed >= 0) {
@@ -529,6 +539,51 @@ export class Player {
     this.tank.add(launcher);
   }
 
+  private createMower(): void {
+    const bodyMaterial = new THREE.MeshStandardMaterial({ color: "#73964c", roughness: 0.78 });
+    const darkMaterial = new THREE.MeshStandardMaterial({ color: "#303a33", roughness: 0.95 });
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.35, 1.75), bodyMaterial);
+    deck.position.set(0, 0.52, 0.25);
+    deck.castShadow = true;
+    this.mower.add(deck);
+    const handle = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.05, 0.08), darkMaterial);
+    handle.position.set(0, 1.05, -0.85);
+    handle.rotation.x = -0.38;
+    this.mower.add(handle);
+    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.08, 0.08), darkMaterial);
+    grip.position.set(0, 1.52, -0.65);
+    this.mower.add(grip);
+    this.addMachineWheels(this.mower, darkMaterial, 1.8);
+  }
+
+  private createPlower(): void {
+    const bodyMaterial = new THREE.MeshStandardMaterial({ color: "#c78042", roughness: 0.78 });
+    const metalMaterial = new THREE.MeshStandardMaterial({ color: "#59645b", metalness: 0.35, roughness: 0.55 });
+    const body = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.65, 2.2), bodyMaterial);
+    body.position.set(0, 0.76, -0.1);
+    body.castShadow = true;
+    this.plower.add(body);
+    const roller = new THREE.Mesh(new THREE.CylinderGeometry(0.47, 0.47, 1.65, 16), metalMaterial);
+    roller.rotation.z = Math.PI / 2;
+    roller.position.set(0, 0.48, 1.35);
+    roller.castShadow = true;
+    this.plower.add(roller);
+    this.plowerRoller = roller;
+    this.addMachineWheels(this.plower, metalMaterial, 2.1);
+  }
+
+  private addMachineWheels(vehicle: THREE.Group, material: THREE.MeshStandardMaterial, length: number): void {
+    for (const side of [-1, 1]) {
+      for (const end of [-1, 1]) {
+        const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.27, 0.2, 12), material);
+        wheel.rotation.z = Math.PI / 2;
+        wheel.position.set(side * 0.92, 0.34, end * length / 2);
+        wheel.castShadow = true;
+        vehicle.add(wheel);
+      }
+    }
+  }
+
   private buildCar(vehicle: THREE.Group, color: string): void {
     const bodyMaterial = new THREE.MeshStandardMaterial({ color, roughness: 0.6 });
     const glassMaterial = new THREE.MeshStandardMaterial({ color: "#b9d1c5", metalness: 0.12, roughness: 0.28 });
@@ -576,6 +631,7 @@ export class Player {
   }
 
   private isVehicle(tool: ToolId | null): tool is VehicleId {
-    return tool === "car" || tool === "gunner" || tool === "tank" || tool === "bus";
+    return tool === "car" || tool === "gunner" || tool === "tank" || tool === "bus"
+      || tool === "mower" || tool === "plower";
   }
 }

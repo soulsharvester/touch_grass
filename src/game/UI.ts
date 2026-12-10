@@ -3,7 +3,8 @@ import type { GameCallbacks, ShopItem, ToolId, UpgradeLevel, VehicleId } from ".
 function isToolId(value: string): value is ToolId {
   return value === "gloves" || value === "shears" || value === "car" || value === "blaster"
     || value === "rocket" || value === "gunner" || value === "tank" || value === "bus"
-    || value === "food" || value === "sandals" || value === "farm";
+    || value === "food" || value === "sandals" || value === "farm" || value === "floats"
+    || value === "mower" || value === "plower";
 }
 
 export class UI {
@@ -26,7 +27,9 @@ export class UI {
     this.required<HTMLButtonElement>("#shop-open").addEventListener("click", () => this.setShopOpen(true));
     this.required<HTMLButtonElement>("#inventory-open").addEventListener("click", () => this.setInventoryOpen(true));
     this.required<HTMLButtonElement>("#fire-tool").addEventListener("click", callbacks.fire);
-    this.required<HTMLButtonElement>("#mobile-fire").addEventListener("click", callbacks.fire);
+    this.required<HTMLButtonElement>("#mobile-fire").addEventListener("click", (event) => {
+      if (event.detail === 0) callbacks.fire();
+    });
     this.required<HTMLButtonElement>("#perspective-toggle").addEventListener("click", callbacks.togglePerspective);
     this.required<HTMLElement>("#cutscene-screen").addEventListener("pointerdown", () => this.nextDialogue());
     this.required<HTMLButtonElement>("#restart-game").addEventListener("click", callbacks.start);
@@ -49,11 +52,38 @@ export class UI {
       if (!code) continue;
       element.addEventListener("pointerdown", (event) => {
         event.preventDefault();
+        if (event instanceof PointerEvent && element instanceof HTMLButtonElement) {
+          element.setPointerCapture(event.pointerId);
+        }
         callbacks.keyDown(code);
       });
       for (const eventName of ["pointerup", "pointerleave", "pointercancel"]) {
-        element.addEventListener(eventName, () => callbacks.keyUp(code));
+        element.addEventListener(eventName, (event) => {
+          if (eventName === "pointerleave" && event instanceof PointerEvent && element instanceof HTMLButtonElement
+            && element.hasPointerCapture(event.pointerId)) return;
+          callbacks.keyUp(code);
+        });
       }
+    }
+
+    const mobileFire = this.required<HTMLButtonElement>("#mobile-fire");
+    let fireRepeat = 0;
+    const stopMobileFire = (): void => {
+      window.clearInterval(fireRepeat);
+      fireRepeat = 0;
+    };
+    mobileFire.addEventListener("pointerdown", (event) => {
+      event.preventDefault();
+      mobileFire.setPointerCapture(event.pointerId);
+      callbacks.fire();
+      stopMobileFire();
+      fireRepeat = window.setInterval(callbacks.fire, 200);
+    });
+    for (const eventName of ["pointerup", "pointerleave", "pointercancel"]) {
+      mobileFire.addEventListener(eventName, (event) => {
+        if (eventName === "pointerleave" && event instanceof PointerEvent && mobileFire.hasPointerCapture(event.pointerId)) return;
+        stopMobileFire();
+      });
     }
   }
 
@@ -270,7 +300,10 @@ export class UI {
     const badge = this.required<HTMLElement>("#vehicle-badge");
     badge.classList.toggle("is-hidden", !vehicle);
     if (vehicle) {
-      const labels: Record<VehicleId, string> = { car: "ROAD TRIP", gunner: "GRASS ROVER", tank: "FIELD TANK", bus: "DOUBLE DECA BUS" };
+      const labels: Record<VehicleId, string> = {
+        car: "ROAD TRIP", gunner: "GRASS ROVER", tank: "FIELD TANK", bus: "DOUBLE DECA BUS",
+        mower: "LAWN MOWER", plower: "ROLLER PLOWER",
+      };
       badge.textContent = labels[vehicle];
     }
   }
@@ -282,8 +315,19 @@ export class UI {
     mobile.classList.toggle("is-hidden", !label);
     if (label) {
       desktop.innerHTML = `${label} <kbd>LMB</kbd><kbd>F</kbd>`;
-      mobile.textContent = label;
+      mobile.textContent = "FIRE";
+      mobile.setAttribute("aria-label", label);
     }
+  }
+
+  setBiome(biome: "open" | "savannah" | "pond" | "forest"): void {
+    const labels = { open: "THE OPEN FIELD", savannah: "THE SAVANNAH", pond: "POND", forest: "DEEP FOREST" };
+    this.required<HTMLElement>("#biome-name").textContent = labels[biome];
+  }
+
+  setKeyboardInputDetected(detected: boolean): void {
+    const app = this.required<HTMLElement>("#app");
+    app.dataset.keyboardInput = String(detected);
   }
 
   setPerspective(firstPerson: boolean): void {
@@ -304,7 +348,8 @@ export class UI {
       gloves: "Garden gloves", shears: "Big snippers", car: "Little red car",
       blaster: "Grass penetrator", rocket: "Rocket launcher", gunner: "Grass rover",
       tank: "Field tank", bus: "Double deca bus", food: "Field food",
-      sandals: "Trail sandals", farm: "Field farm",
+      sandals: "Trail sandals", farm: "Field farm", floats: "Pond floats",
+      mower: "Lawnmower", plower: "Roller plower",
     };
     return names[id];
   }
@@ -315,7 +360,9 @@ export class UI {
     if (id === "blaster" || id === "gunner") return `Speed x${level.speed} · Shots x${level.shots}`;
     if (id === "rocket" || id === "tank") return `Speed x${level.speed} · Radius x${level.radius} · Rockets x${level.shots}`;
     if (id === "car" || id === "bus") return `Vehicle speed x${level.velocity}`;
+    if (id === "mower" || id === "plower") return `Vehicle speed x${level.velocity} · Clearing x${level.multiplier}`;
     if (id === "sandals") return `Walking speed x${level.speed}`;
+    if (id === "floats") return "Walk over ponds while owned";
     return "Ready";
   }
 
@@ -336,6 +383,10 @@ export class UI {
       { key: "shots", label: "Rockets", value: level.shots, max: 8 },
     ];
     if (id === "car" || id === "bus") upgrades = [{ key: "velocity", label: "Top speed", value: level.velocity, max: 10 }];
+    if (id === "mower" || id === "plower") upgrades = [
+      { key: "velocity", label: "Top speed", value: level.velocity, max: 10 },
+      { key: "multiplier", label: "Clearing", value: level.multiplier, max: 10 },
+    ];
     if (id === "sandals") upgrades = [{ key: "speed", label: "Walk speed", value: level.speed, max: 8 }];
     if (upgrades.length === 0) return null;
     const panel = document.createElement("div");
@@ -365,6 +416,9 @@ export class UI {
       food: "●",
       sandals: "⌁",
       farm: "⌂",
+      floats: "◉",
+      mower: "▰",
+      plower: "▱",
     };
     return icons[id];
   }

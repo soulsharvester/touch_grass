@@ -1,7 +1,7 @@
-export type ToolId = "gloves" | "shears" | "car" | "blaster" | "rocket" | "gunner" | "tank" | "bus" | "food" | "sandals" | "farm";
+export type ToolId = "gloves" | "shears" | "car" | "blaster" | "rocket" | "gunner" | "tank" | "bus" | "food" | "sandals" | "farm" | "floats" | "mower" | "plower";
 export type WeaponKind = "bullet" | "rocket";
-export type VehicleId = "car" | "gunner" | "tank" | "bus";
-export type FieldBiome = "open" | "savannah" | "pond";
+export type VehicleId = "car" | "gunner" | "tank" | "bus" | "mower" | "plower";
+export type FieldBiome = "open" | "savannah" | "pond" | "forest";
 
 export interface FieldCollision {
   position: import("three").Vector3;

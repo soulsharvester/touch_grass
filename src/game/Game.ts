@@ -7,22 +7,26 @@ import { Player } from "./Player.js";
 import { ProjectileSystem } from "./ProjectileSystem.js";
 import { ShopIconGallery } from "./ShopIconGallery.js";
 import { UI } from "./UI.js";
-import type { GameCallbacks, ShopItem, ToolId, VehicleId, WeaponKind, UpgradeLevel } from "./types.js";
+import type { FieldBiome, GameCallbacks, ShopItem, ToolId, VehicleId, WeaponKind, UpgradeLevel } from "./types.js";
 
 const SHOP_CATALOG = ([
   { id: "gloves", name: "Garden gloves", price: 50, description: "Punch through a bigger patch with a little extra force." },
-  { id: "sandals", name: "Trail sandals", price: 500, description: "Walk faster, with upgrades up to eight times your normal speed." },
-  { id: "shears", name: "Big snippers", price: 2000, description: "A wider reach and more blades for every sweep." },
-  { id: "food", name: "Field food", price: 5000, description: "Grow larger each time you collect a serving." },
+  { id: "mower", name: "Lawnmower", price: 300, description: "A slow ride that mows a wide strip. Upgrade its speed and clearing power." },
+  { id: "floats", name: "Pond floats", price: 350, description: "Keep your feet dry around ponds while these are in your inventory." },
+  { id: "sandals", name: "Trail sandals", price: 250, description: "Walk faster, with upgrades up to eight times your normal speed." },
+  { id: "shears", name: "Big snippers", price: 500, description: "A wider reach and more blades for every sweep." },
+  { id: "food", name: "Field food", price: 500, description: "Grow larger each time you collect a serving." },
+  { id: "blaster", name: "Grass penetrator", price: 1000, description: "Fire a faster spread of grass-clearing shots." },
+  { id: "rocket", name: "Rocket launcher", price: 1500, description: "A flying rocket clears a wide patch on impact." },
+  { id: "car", name: "Little red car", price: 2500, description: "Hop in for a faster ride and a seriously wide mow." },
+  { id: "plower", name: "Roller plower", price: 3500, description: "A sturdy machine with a heavy front roller that clears grass as you drive." },
   { id: "farm", name: "Field farm", price: 5000, description: "Plant a farm for passive grass income. Farms can be stacked." },
-  { id: "blaster", name: "Grass penetrator", price: 6000, description: "Fire a faster spread of grass-clearing shots." },
-  { id: "rocket", name: "Rocket launcher", price: 12000, description: "A flying rocket clears a wide patch on impact." },
-  { id: "car", name: "Little red car", price: 20000, description: "Hop in for a faster ride and a seriously wide mow." },
   { id: "gunner", name: "Grass rover", price: 25000, description: "A quick car with a mounted grass blaster." },
   { id: "bus", name: "Double deca bus", price: 40000, description: "A huge bus that can topple and clear a wide strip." },
   { id: "tank", name: "Field tank", price: 50000, description: "A sturdy ride with a mounted rocket launcher." },
 ] satisfies Omit<ShopItem, "owned" | "pending" | "selected">[]).sort((a, b) => a.price - b.price);
-const GRASS_GOAL = 1_000_000_000;
+const GRASS_GOAL = 1_000_000;
+const SCENERY_BREAK_UPGRADES = 5;
 
 export class Game {
   private readonly scene = new THREE.Scene();
@@ -53,6 +57,7 @@ export class Game {
   private previousHudUpdate = 0;
   private endingFadeElapsed = 0;
   private lastFrameTime = performance.now();
+  private currentBiome: FieldBiome | null = null;
 
   constructor(private readonly mount: HTMLElement) {
     this.scene.background = new THREE.Color("#a8c8a9");
@@ -89,6 +94,9 @@ export class Game {
     this.openingCutscene = new OpeningCutscene(this.scene);
     const app = this.mount.closest<HTMLElement>("#app");
     if (!app) throw new Error("The game app container is missing.");
+    const hasTouchInput = navigator.maxTouchPoints > 0 || window.matchMedia("(pointer: coarse)").matches;
+    app.classList.toggle("has-touch-input", hasTouchInput);
+    app.dataset.keyboardInput = "false";
     this.shopIcons = new ShopIconGallery(app);
     this.field.updateAround(this.player.position);
     this.camera.position.set(0, 8, 15);
@@ -130,6 +138,7 @@ export class Game {
   };
 
   private readonly handleKeyDown = (event: KeyboardEvent): void => {
+    if (event.isTrusted) this.ui.setKeyboardInputDetected(true);
     const code = event.code;
     if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(code)) event.preventDefault();
     if (code === "Escape") {
@@ -198,6 +207,7 @@ export class Game {
     this.growthLevel = 0;
     this.player.setGrowth(0);
     this.equipped = null;
+    this.currentBiome = null;
     this.firstPerson = false;
     this.blades = 0;
     this.elapsed = 0;
@@ -364,6 +374,7 @@ export class Game {
 
   private handleUpgradeAction(id: ToolId, upgrade: keyof UpgradeLevel): void {
     if (!this.inventory.has(id) || id === "food") return;
+    const previousUpgradeCount = this.totalUpgradeLevels();
     const level = this.upgrades.get(id) ?? { multiplier: 1, speed: 1, radius: 1, shots: 1, velocity: 1 };
     const limits: Partial<Record<keyof UpgradeLevel, number>> = {
       multiplier: id === "shears" ? 50 : 10,
@@ -388,7 +399,9 @@ export class Game {
     this.syncItemUpgrade(id);
     this.ui.updateHud(this.blades, this.elapsed, this.farms.productionPerMinute);
     this.ui.updateInventory(Array.from(this.inventory), this.equipped, this.upgrades);
-    this.ui.announce(`${this.itemName(id)} upgrade improved.`);
+    this.ui.announce(previousUpgradeCount < SCENERY_BREAK_UPGRADES && this.totalUpgradeLevels() >= SCENERY_BREAK_UPGRADES
+      ? "Your upgrades can now break trees and rocks."
+      : `${this.itemName(id)} upgrade improved.`);
   }
 
   private updateShop(): void {
@@ -492,7 +505,7 @@ export class Game {
       return;
     }
     if (id === "sandals") {
-      const speed = this.equipped === "sandals" ? this.upgrades.get("sandals")?.speed ?? 1 : 1;
+      const speed = this.upgrades.get("sandals")?.speed ?? 1;
       this.player.setWalkSpeedMultiplier(speed);
       return;
     }
@@ -502,7 +515,8 @@ export class Game {
   }
 
   private isVehicle(id: ToolId): id is VehicleId {
-    return id === "car" || id === "gunner" || id === "tank" || id === "bus";
+    return id === "car" || id === "gunner" || id === "tank" || id === "bus"
+      || id === "mower" || id === "plower";
   }
 
   private animate = (): void => {
@@ -556,7 +570,14 @@ export class Game {
       const enterCar = this.pressed.has("KeyE");
       const previousPosition = this.player.position.clone();
       this.player.update(delta, moveX, moveZ, jump);
-      const collision = this.field.resolveMovement(previousPosition, this.player.position, this.player.collisionRadius);
+      const canWalkOverPonds = this.player.isDriving || this.growthLevel >= 6 || this.inventory.has("floats");
+      const collision = this.field.resolveMovement(
+        previousPosition,
+        this.player.position,
+        this.player.collisionRadius,
+        canWalkOverPonds,
+        this.totalUpgradeLevels() >= SCENERY_BREAK_UPGRADES,
+      );
       this.player.constrainPosition(collision.position);
       this.pressed.clear();
 
@@ -578,6 +599,11 @@ export class Game {
 
       if (this.state === "playing") {
         this.field.updateAround(this.player.position);
+        const biome = this.field.biomeAt(this.player.position);
+        if (biome !== this.currentBiome) {
+          this.currentBiome = biome;
+          this.ui.setBiome(biome);
+        }
         this.field.updateRegrowth(now, delta);
         this.drone.update(delta, this.player.position);
         this.projectiles.update(delta);
@@ -585,7 +611,10 @@ export class Game {
       }
 
       if (this.state === "playing" && this.harvestCooldown <= 0) {
-        const vehicleRadius = this.player.vehicleKind === "tank" ? 4.5 : this.player.vehicleKind === "gunner" ? 4 : 3.5;
+        const vehicleRadius = this.player.vehicleKind === "tank" ? 4.5
+          : this.player.vehicleKind === "gunner" ? 4
+            : this.player.vehicleKind === "mower" ? 2.5
+              : this.player.vehicleKind === "plower" ? 3.2 : 3.5;
         const baseRadius = this.player.isDriving ? vehicleRadius : 1.2 * (1 + this.growthLevel * 0.12);
         const radius = !this.player.isDriving && this.equipped === "shears"
           ? 3.4
@@ -594,7 +623,11 @@ export class Game {
         const impactForce = this.player.isDriving
           ? this.player.vehicleKind === "tank" ? 2.8 : this.player.vehicleKind === "gunner" ? 2.4 : 2.2
           : 0.65 + Math.min(this.player.speed / 12, 1);
-        const force = impactForce * (this.equipped === "shears" ? 1.7 : this.equipped === "gloves" ? 1.35 : 1);
+        const vehicleUpgrade = this.player.vehicleKind ? this.upgrades.get(this.player.vehicleKind) : undefined;
+        const vehicleMultiplier = this.player.isDriving && (this.player.vehicleKind === "mower" || this.player.vehicleKind === "plower")
+          ? vehicleUpgrade?.multiplier ?? 1
+          : 1;
+        const force = impactForce * (this.equipped === "shears" ? 1.7 : this.equipped === "gloves" ? 1.35 : 1) * vehicleMultiplier;
         const heightBoost = 1 + this.player.position.y * 0.22;
         const shearsUpgrade = this.upgrades.get("shears");
         const harvestMultiplier = this.equipped === "shears" ? (shearsUpgrade?.multiplier ?? 1) : 1;
@@ -648,5 +681,13 @@ export class Game {
     );
     this.camera.position.lerp(desiredPosition, 1 - Math.exp(-delta * 3));
     this.camera.lookAt(this.player.position.x, this.player.position.y + 0.75, this.player.position.z);
+  }
+
+  private totalUpgradeLevels(): number {
+    let total = 0;
+    for (const level of this.upgrades.values()) {
+      total += level.multiplier - 1 + level.speed - 1 + level.radius - 1 + level.shots - 1 + level.velocity - 1;
+    }
+    return total;
   }
 }
