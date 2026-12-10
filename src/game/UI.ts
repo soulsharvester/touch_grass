@@ -9,6 +9,7 @@ function isToolId(value: string): value is ToolId {
 export class UI {
   private readonly menu = this.required<HTMLElement>("#menu-screen");
   private readonly loading = this.required<HTMLElement>("#loading-screen");
+  private readonly ending = this.required<HTMLElement>("#ending-screen");
   private readonly game = this.required<HTMLElement>("#game-ui");
   private readonly shop = this.required<HTMLElement>("#shop-panel");
   private readonly inventoryPanel = this.required<HTMLElement>("#inventory-panel");
@@ -56,8 +57,14 @@ export class UI {
     }
   }
 
-  showMenu(): void {
+  showMenu(fadeIn = false): void {
     this.menu.classList.remove("is-hidden");
+    this.menu.classList.remove("is-menu-fading-in");
+    if (fadeIn) {
+      void this.menu.offsetWidth;
+      this.menu.classList.add("is-menu-fading-in");
+      window.setTimeout(() => this.menu.classList.remove("is-menu-fading-in"), 900);
+    }
     this.loading.classList.add("is-hidden");
     this.game.classList.add("is-hidden");
     this.shop.classList.add("is-hidden");
@@ -65,6 +72,8 @@ export class UI {
     this.pause.classList.add("is-hidden");
     this.required<HTMLElement>("#cutscene-screen").classList.add("is-hidden");
     this.required<HTMLElement>("#death-screen").classList.add("is-hidden");
+    this.ending.classList.add("is-hidden");
+    this.ending.classList.remove("is-revealed", "is-fading-out");
   }
 
   showLoading(): void {
@@ -76,6 +85,7 @@ export class UI {
     this.pause.classList.add("is-hidden");
     this.required<HTMLElement>("#death-screen").classList.add("is-hidden");
     this.required<HTMLElement>("#cutscene-screen").classList.add("is-hidden");
+    this.ending.classList.add("is-hidden");
   }
 
   showGame(): void {
@@ -112,6 +122,25 @@ export class UI {
     this.inventoryPanel.classList.add("is-hidden");
     this.pause.classList.add("is-hidden");
     this.required<HTMLElement>("#death-screen").classList.remove("is-hidden");
+  }
+
+  showEnding(): void {
+    this.menu.classList.add("is-hidden");
+    this.loading.classList.add("is-hidden");
+    this.game.classList.add("is-hidden");
+    this.shop.classList.add("is-hidden");
+    this.inventoryPanel.classList.add("is-hidden");
+    this.pause.classList.add("is-hidden");
+    this.required<HTMLElement>("#cutscene-screen").classList.add("is-hidden");
+    this.required<HTMLElement>("#death-screen").classList.add("is-hidden");
+    this.required<HTMLElement>("#ending-dialogue-text").textContent =
+      "You’ve finally touched enough grass to play on your PlayStation 4!";
+    this.ending.classList.remove("is-hidden", "is-fading-out", "is-revealed");
+    window.requestAnimationFrame(() => this.ending.classList.add("is-revealed"));
+  }
+
+  fadeEndingToMenu(): void {
+    this.ending.classList.add("is-fading-out");
   }
 
   nextDialogue(): void {

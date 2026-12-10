@@ -8,6 +8,9 @@ export class OpeningCutscene {
   private elapsed = 0;
   private exitElapsed = 0;
   private exiting = false;
+  private ending = false;
+  private endingElapsed = 0;
+  private motherWaveArm: THREE.Mesh | null = null;
 
   constructor(private readonly scene: THREE.Scene) {
     this.createSet();
@@ -16,6 +19,7 @@ export class OpeningCutscene {
   }
 
   get cameraTarget(): THREE.Vector3 {
+    if (this.ending) return new THREE.Vector3(-0.2, 1.25, 2.4);
     return new THREE.Vector3(0, 1.25, this.exiting ? 2 : 0);
   }
 
@@ -23,8 +27,28 @@ export class OpeningCutscene {
     this.elapsed = 0;
     this.exitElapsed = 0;
     this.exiting = false;
+    this.ending = false;
+    this.mother.rotation.set(0, 0, 0);
+    this.mother.children[0].rotation.set(0, 0, 0);
+    this.son.rotation.set(0, 0, 0);
     this.mother.position.set(-1.5, 0, 0);
     this.son.position.set(1.25, 0, 0);
+    this.door.rotation.y = 0;
+    this.set.visible = true;
+  }
+
+  startEnding(): void {
+    this.elapsed = 0;
+    this.exiting = false;
+    this.ending = true;
+    this.endingElapsed = 0;
+    this.mother.rotation.set(0, 0, 0);
+    this.mother.children[0].rotation.set(0, 0, 0);
+    this.motherWaveArm?.rotation.set(0, 0, -0.15);
+    this.son.rotation.set(0, 0, 0);
+    this.mother.position.set(-1.5, 0, 0);
+    this.son.position.set(-0.2, 0, 5.3);
+    this.son.rotation.y = 0;
     this.door.rotation.y = 0;
     this.set.visible = true;
   }
@@ -49,7 +73,28 @@ export class OpeningCutscene {
     return progress >= 1;
   }
 
+  updateEnding(delta: number): boolean {
+    if (!this.ending) return false;
+    this.endingElapsed += delta;
+
+    const waveProgress = THREE.MathUtils.clamp(this.endingElapsed / 1.4, 0, 1);
+    const wave = Math.sin(waveProgress * Math.PI) * Math.sin(this.endingElapsed * 9) * 0.8;
+    if (this.motherWaveArm) this.motherWaveArm.rotation.x = -wave;
+    this.door.rotation.y = -1.15 * Math.min(this.endingElapsed / 0.8, 1);
+
+    const returnProgress = THREE.MathUtils.clamp((this.endingElapsed - 1.4) / 2.5, 0, 1);
+    this.son.position.x = THREE.MathUtils.lerp(-0.2, -0.68, returnProgress);
+    this.son.position.z = THREE.MathUtils.lerp(5.3, 1.25, returnProgress);
+
+    if (this.endingElapsed >= 3.9) {
+      const closeProgress = THREE.MathUtils.clamp((this.endingElapsed - 3.9) / 0.5, 0, 1);
+      this.door.rotation.y = -1.15 * (1 - closeProgress);
+    }
+    return this.endingElapsed >= 4.4;
+  }
+
   hide(): void {
+    this.ending = false;
     this.set.visible = false;
   }
 
@@ -117,6 +162,19 @@ export class OpeningCutscene {
     hairCap.scale.set(1.15, 0.72, 1.1);
     hairCap.castShadow = true;
     group.add(hairCap);
+    if (group === this.mother) {
+      const backHair = new THREE.Mesh(new THREE.CapsuleGeometry(0.2 * scale, 0.52 * scale, 3, 7), hair);
+      backHair.position.set(0, 1.67 * scale, -0.12 * scale);
+      backHair.castShadow = true;
+      group.add(backHair);
+      for (const side of [-1, 1]) {
+        const strand = new THREE.Mesh(new THREE.CapsuleGeometry(0.08 * scale, 0.4 * scale, 2, 5), hair);
+        strand.position.set(side * 0.23 * scale, 1.68 * scale, 0.03 * scale);
+        strand.rotation.z = side * 0.1;
+        strand.castShadow = true;
+        group.add(strand);
+      }
+    }
     for (const side of [-1, 1]) {
       const leg = new THREE.Mesh(new THREE.CapsuleGeometry(0.13 * scale, 0.48 * scale, 2, 5), pants);
       leg.position.set(side * 0.16 * scale, 0.39 * scale, 0);
@@ -127,6 +185,7 @@ export class OpeningCutscene {
       arm.rotation.z = side * -0.15;
       arm.castShadow = true;
       group.add(arm);
+      if (group === this.mother && side === 1) this.motherWaveArm = arm;
     }
   }
 }
