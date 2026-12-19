@@ -145,6 +145,44 @@ export class ShopIconGallery {
       add(new THREE.BoxGeometry(1.45, 0.7, 1.5), "#c78042", new THREE.Vector3(0, 0, -0.1));
       add(new THREE.CylinderGeometry(0.38, 0.38, 1.45, 14), "#59645b", new THREE.Vector3(0, -0.28, 0.9), new THREE.Euler(Math.PI / 2, 0, Math.PI / 2));
       this.addWheels(group, material, 1.65, 1.3);
+    } else if (id === "harvester") {
+      add(new THREE.BoxGeometry(1.2, 1.05, 1.5), "#c7a746", new THREE.Vector3(0, 0.05, -0.25));
+      add(new THREE.BoxGeometry(0.78, 0.5, 0.7), "#b9d1c5", new THREE.Vector3(0, 0.54, -0.2));
+      add(new THREE.BoxGeometry(1.8, 0.18, 0.55), "#59645b", new THREE.Vector3(0, -0.35, 0.9));
+      this.addWheels(group, material, 1.65, 1.45);
+    } else if (id === "factory") {
+      add(new THREE.BoxGeometry(1.4, 1.15, 1.25), "#67716a", new THREE.Vector3(0, -0.05, 0));
+      add(new THREE.ConeGeometry(1.05, 0.58, 4), "#d98a54", new THREE.Vector3(0, 0.82, 0), new THREE.Euler(0, Math.PI / 4, 0));
+      add(new THREE.CylinderGeometry(0.13, 0.18, 0.7, 8), "#46534d", new THREE.Vector3(0.42, 0.91, -0.3));
+    } else if (id === "shuriken") {
+      add(new THREE.CylinderGeometry(0.15, 0.15, 0.12, 8), "#c9ced0", new THREE.Vector3(0, 0, 0), new THREE.Euler(Math.PI / 2, 0, 0));
+      for (let index = 0; index < 4; index += 1) {
+        add(new THREE.ConeGeometry(0.12, 0.52, 4), "#c9ced0",
+          new THREE.Vector3(Math.cos(index * Math.PI / 2) * 0.27, Math.sin(index * Math.PI / 2) * 0.27, 0),
+          new THREE.Euler(0, 0, -index * Math.PI / 2));
+      }
+    } else if (id === "bow") {
+      add(new THREE.TorusGeometry(0.62, 0.065, 8, 24, Math.PI), "#8f603c", new THREE.Vector3(0, 0, 0), new THREE.Euler(0, 0, -Math.PI / 2));
+      add(new THREE.CylinderGeometry(0.025, 0.025, 1.2, 6), "#d9d4bd", new THREE.Vector3(0.02, 0, 0), new THREE.Euler(0, 0, Math.PI / 2));
+      add(new THREE.CylinderGeometry(0.035, 0.035, 1.15, 6), "#a77a4f", new THREE.Vector3(0, 0, 0.14), new THREE.Euler(Math.PI / 2, 0, 0));
+      add(new THREE.ConeGeometry(0.09, 0.2, 6), "#c9ced0", new THREE.Vector3(0, 0, 0.82), new THREE.Euler(Math.PI / 2, 0, 0));
+    } else if (id === "saw") {
+      add(new THREE.CylinderGeometry(0.52, 0.52, 0.14, 12), "#c9ced0", new THREE.Vector3(0, 0, 0), new THREE.Euler(Math.PI / 2, 0, 0));
+      add(new THREE.TorusGeometry(0.34, 0.09, 8, 16), "#d8874b", new THREE.Vector3(0, -0.48, 0));
+      add(new THREE.TorusGeometry(0.34, 0.09, 8, 16), "#d8874b", new THREE.Vector3(0.48, 0, 0));
+    } else if (id === "torch") {
+      add(new THREE.CylinderGeometry(0.1, 0.14, 0.9, 8), "#76553a", new THREE.Vector3(0, -0.18, 0));
+      add(new THREE.ConeGeometry(0.2, 0.42, 8), "#ffad4e", new THREE.Vector3(0, 0.48, 0));
+      add(new THREE.ConeGeometry(0.11, 0.28, 8), "#fff0a3", new THREE.Vector3(0, 0.57, 0));
+    } else if (id === "astronaut") {
+      add(new THREE.CapsuleGeometry(0.35, 0.72, 4, 8), "#e8e9df", new THREE.Vector3(0, -0.08, 0));
+      add(new THREE.SphereGeometry(0.3, 12, 10), "#d7e8e7", new THREE.Vector3(0, 0.66, 0));
+      add(new THREE.BoxGeometry(0.4, 0.18, 0.12), "#6f9ca0", new THREE.Vector3(0, 0.67, 0.25));
+      add(new THREE.BoxGeometry(0.48, 0.2, 0.2), "#df9a55", new THREE.Vector3(0, -0.15, 0.35));
+    } else if (id === "medkit") {
+      add(new THREE.BoxGeometry(1.05, 0.78, 0.68), "#df6655", new THREE.Vector3(0, 0, 0));
+      add(new THREE.BoxGeometry(0.58, 0.18, 0.08), "#fff4df", new THREE.Vector3(0, 0.08, 0.37));
+      add(new THREE.BoxGeometry(0.18, 0.54, 0.08), "#fff4df", new THREE.Vector3(0, 0.08, 0.37));
     } else {
       add(new THREE.BoxGeometry(1.3, 0.12, 1.3), "#604c36", new THREE.Vector3(0, -0.25, 0));
       for (let index = 0; index < 5; index += 1) {

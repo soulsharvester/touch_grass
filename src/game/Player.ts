@@ -11,7 +11,9 @@ export class Player {
   private readonly bus = new THREE.Group();
   private readonly mower = new THREE.Group();
   private readonly plower = new THREE.Group();
+  private readonly harvester = new THREE.Group();
   private plowerRoller: THREE.Mesh | null = null;
+  private plowerHeader: THREE.Mesh | null = null;
   private readonly vehicles: Record<VehicleId, THREE.Group> = {
     car: this.car,
     gunner: this.gunner,
@@ -19,6 +21,7 @@ export class Player {
     bus: this.bus,
     mower: this.mower,
     plower: this.plower,
+    harvester: this.harvester,
   };
   private readonly direction = new THREE.Vector3(0, 0, -1);
   private readonly velocity = new THREE.Vector3();
@@ -30,6 +33,8 @@ export class Player {
   private punchGlove: THREE.Mesh | null = null;
   private viewPunchGlove: THREE.Mesh | null = null;
   private readonly viewTools = new Map<ToolId, THREE.Group>();
+  private readonly specialTools = new Map<ToolId, THREE.Group>();
+  private readonly torchLight = new THREE.PointLight("#ffe3a1", 0, 25, 2);
   private verticalSpeed = 0;
   private grounded = true;
   private driving = false;
@@ -58,6 +63,10 @@ export class Player {
     this.createBus();
     this.createMower();
     this.createPlower();
+    this.createHarvester();
+    this.createSpecialTools();
+    this.torchLight.position.set(0, 1.65, 0.35);
+    this.root.add(this.torchLight);
     this.root.add(this.avatar, ...Object.values(this.vehicles));
     scene.add(this.root);
     this.applyEquipment();
@@ -104,7 +113,7 @@ export class Player {
   }
 
   get collisionRadius(): number {
-    if (this.driving) return this.vehicleKind === "bus" ? 1.55 : this.vehicleKind === "tank" ? 1.1 : 0.9;
+    if (this.driving) return this.vehicleKind === "bus" || this.vehicleKind === "harvester" ? 1.55 : this.vehicleKind === "tank" ? 1.1 : 0.9;
     return 0.42 * this.avatar.scale.x;
   }
 
@@ -121,6 +130,17 @@ export class Player {
     this.avatar.scale.setScalar(scale);
   }
 
+  setFacing(yaw: number): void {
+    this.root.rotation.y = yaw;
+    this.direction.set(Math.sin(yaw), 0, Math.cos(yaw));
+  }
+
+  setSawLengthMultiplier(multiplier: number): void {
+    const scale = Math.max(1, multiplier);
+    this.specialTools.get("saw")?.scale.setScalar(scale);
+    this.viewTools.get("saw")?.scale.setScalar(scale);
+  }
+
   setVehicleSpeedMultiplier(multiplier: number): void {
     this.vehicleSpeedMultiplier = Math.max(1, multiplier);
   }
@@ -131,6 +151,19 @@ export class Player {
 
   setWalkSpeedMultiplier(multiplier: number): void {
     this.walkSpeedMultiplier = Math.max(1, multiplier);
+  }
+
+  setTorchEnabled(enabled: boolean, multiplier = 1): void {
+    this.torchLight.intensity = enabled ? 10 * Math.max(1, multiplier) : 0;
+  }
+
+  setBowCharge(charge: number): void {
+    const bow = this.specialTools.get("bow");
+    if (bow) bow.scale.setScalar(1 + Math.max(0, Math.min(1, charge)) * 0.18);
+  }
+
+  setPlowerWidthMultiplier(multiplier: number): void {
+    if (this.plowerHeader) this.plowerHeader.scale.x = Math.max(1, multiplier);
   }
 
   constrainPosition(position: THREE.Vector3): void {
@@ -185,7 +218,7 @@ export class Player {
       this.root.rotation.y = Math.atan2(moveX, moveZ);
     }
 
-    const baseVehicleSpeed = (this.vehicleKind === "mower" ? 4 : this.vehicleKind === "plower" ? 5 : this.vehicleKind === "tank" ? 9 : this.vehicleKind === "gunner" ? 13 : this.vehicleKind === "bus" ? 11 : 15) * this.vehicleSpeedMultiplier;
+    const baseVehicleSpeed = (this.vehicleKind === "mower" ? 4 : this.vehicleKind === "plower" ? 5 : this.vehicleKind === "harvester" ? 7 : this.vehicleKind === "tank" ? 9 : this.vehicleKind === "gunner" ? 13 : this.vehicleKind === "bus" ? 11 : 15) * this.vehicleSpeedMultiplier;
     const speed = this.driving ? baseVehicleSpeed : 7 * (1 + this.growthLevel * 0.08) * this.walkSpeedMultiplier;
     this.velocity.set(moveX * speed, 0, moveZ * speed);
     this.root.position.x += this.velocity.x * delta;
@@ -500,6 +533,16 @@ export class Player {
     const windows = new THREE.Mesh(new THREE.BoxGeometry(1.82, 0.48, 3.7), glassMaterial);
     windows.position.set(0, 1.45, 0);
     this.bus.add(windows);
+    const upperDeck = new THREE.Mesh(new THREE.BoxGeometry(1.98, 0.72, 4.05), bodyMaterial);
+    upperDeck.position.y = 2.02;
+    upperDeck.castShadow = true;
+    this.bus.add(upperDeck);
+    const upperWindows = new THREE.Mesh(new THREE.BoxGeometry(1.82, 0.42, 3.76), glassMaterial);
+    upperWindows.position.y = 2.12;
+    this.bus.add(upperWindows);
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(2.05, 0.14, 4.2), bodyMaterial);
+    roof.position.y = 2.48;
+    this.bus.add(roof);
     for (const side of [-1, 1]) {
       for (const front of [-2, 0, 2]) {
         const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.22, 12), tireMaterial);
@@ -569,7 +612,81 @@ export class Player {
     roller.castShadow = true;
     this.plower.add(roller);
     this.plowerRoller = roller;
+    const header = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.16, 0.28), metalMaterial);
+    header.position.set(0, 0.7, 1.52);
+    this.plower.add(header);
+    this.plowerHeader = header;
     this.addMachineWheels(this.plower, metalMaterial, 2.1);
+  }
+
+  private createHarvester(): void {
+    const bodyMaterial = new THREE.MeshStandardMaterial({ color: "#d8a749", roughness: 0.72 });
+    const glass = new THREE.MeshStandardMaterial({ color: "#b9d1c5", metalness: 0.12, roughness: 0.28 });
+    const dark = new THREE.MeshStandardMaterial({ color: "#303a33", roughness: 0.95 });
+    const body = new THREE.Mesh(new THREE.BoxGeometry(2.1, 1.15, 2.8), bodyMaterial);
+    body.position.set(0, 0.95, -0.15);
+    body.castShadow = true;
+    this.harvester.add(body);
+    const cab = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.8, 1.05), glass);
+    cab.position.set(0, 1.85, -0.58);
+    this.harvester.add(cab);
+    const header = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.18, 0.55), dark);
+    header.position.set(0, 0.75, 1.48);
+    this.harvester.add(header);
+    for (const side of [-1, 1]) {
+      const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.48, 0.32, 12), dark);
+      wheel.rotation.z = Math.PI / 2;
+      wheel.position.set(side * 1.2, 0.42, 0);
+      this.harvester.add(wheel);
+    }
+  }
+
+  private createSpecialTools(): void {
+    const metal = new THREE.MeshStandardMaterial({ color: "#cbd2c8", metalness: 0.72, roughness: 0.3 });
+    const wood = new THREE.MeshStandardMaterial({ color: "#9b6841", roughness: 0.76 });
+
+    const shuriken = new THREE.Group();
+    for (let index = 0; index < 4; index += 1) {
+      const blade = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.58, 4), metal);
+      blade.rotation.z = Math.PI;
+      blade.rotation.y = index * Math.PI / 2;
+      blade.position.set(Math.cos(index * Math.PI / 2) * 0.2, 0, Math.sin(index * Math.PI / 2) * 0.2);
+      shuriken.add(blade);
+    }
+    this.addSpecialTool("shuriken", shuriken);
+
+    const bow = new THREE.Group();
+    const arc = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.055, 8, 20, Math.PI), wood);
+    arc.rotation.z = -Math.PI / 2;
+    bow.add(arc);
+    const string = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.82, 0.025), new THREE.MeshStandardMaterial({ color: "#eee6cb" }));
+    string.position.x = -0.42;
+    bow.add(string);
+    this.addSpecialTool("bow", bow);
+
+    const saw = new THREE.Group();
+    const sawBlade = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.1, 12), metal);
+    sawBlade.rotation.x = Math.PI / 2;
+    saw.add(sawBlade);
+    const handle = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.68, 0.16), wood);
+    handle.position.y = -0.45;
+    saw.add(handle);
+    this.addSpecialTool("saw", saw);
+
+    const torch = new THREE.Group();
+    const torchBody = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.055, 0.07, 0.55, 8),
+      new THREE.MeshStandardMaterial({ color: "#303a33", roughness: 0.95 }),
+    );
+    torchBody.rotation.x = Math.PI / 2;
+    torch.add(torchBody);
+    this.addSpecialTool("torch", torch);
+  }
+
+  private addSpecialTool(id: ToolId, tool: THREE.Group): void {
+    this.specialTools.set(id, tool);
+    this.avatar.add(tool);
+    this.addViewTool(id, tool.clone());
   }
 
   private addMachineWheels(vehicle: THREE.Group, material: THREE.MeshStandardMaterial, length: number): void {
@@ -616,9 +733,10 @@ export class Player {
 
   private applyEquipment(): void {
     this.gloves.visible = this.equipped === "gloves";
-    this.shears.visible = this.equipped === "shears";
-    this.blaster.visible = this.equipped === "blaster";
+    this.shears.visible = this.equipped === "shears" || this.equipped === "saw";
+    this.blaster.visible = this.equipped === "blaster" || this.equipped === "shuriken" || this.equipped === "bow";
     this.rocketLauncher.visible = this.equipped === "rocket";
+    for (const [id, tool] of this.specialTools) tool.visible = this.equipped === id;
     for (const [id, tool] of this.viewTools) tool.visible = this.equipped === id;
   }
 
@@ -632,6 +750,6 @@ export class Player {
 
   private isVehicle(tool: ToolId | null): tool is VehicleId {
     return tool === "car" || tool === "gunner" || tool === "tank" || tool === "bus"
-      || tool === "mower" || tool === "plower";
+      || tool === "mower" || tool === "plower" || tool === "harvester";
   }
 }

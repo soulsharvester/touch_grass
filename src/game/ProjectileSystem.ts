@@ -32,7 +32,10 @@ export class ProjectileSystem {
     kind: WeaponKind,
     onImpact: (position: THREE.Vector3) => void,
   ): void {
-    const object = kind === "rocket" ? this.createRocket() : this.createBullet();
+    const object = kind === "rocket" ? this.createRocket()
+      : kind === "shuriken" ? this.createShuriken()
+        : kind === "arrow" ? this.createArrow()
+          : kind === "roller" ? this.createRoller() : this.createBullet();
     const trail = this.createTrail(kind);
     const distance = origin.distanceTo(target);
 
@@ -44,7 +47,7 @@ export class ProjectileSystem {
       start: origin.clone(),
       target: target.clone(),
       elapsed: 0,
-      duration: Math.max(distance / (kind === "rocket" ? 13 : 42), 0.08),
+      duration: Math.max(distance / (kind === "rocket" ? 13 : kind === "roller" ? 16 : kind === "shuriken" ? 30 : 42), 0.08),
       kind,
       onImpact,
     });
@@ -59,6 +62,8 @@ export class ProjectileSystem {
 
       const direction = projectile.target.clone().sub(projectile.start).normalize();
       projectile.object.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), direction);
+      if (projectile.kind === "shuriken") projectile.object.rotation.z += delta * 16;
+      if (projectile.kind === "roller") projectile.object.rotation.x += delta * 8;
       this.updateTrail(projectile, direction, progress);
 
       if (progress < 1) continue;
@@ -116,13 +121,59 @@ export class ProjectileSystem {
     return group;
   }
 
+  private createShuriken(): THREE.Group {
+    const group = new THREE.Group();
+    const material = new THREE.MeshStandardMaterial({ color: "#d5ded2", metalness: 0.8, roughness: 0.28 });
+    const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.09, 8), material);
+    disc.rotation.x = Math.PI / 2;
+    group.add(disc);
+    for (let index = 0; index < 4; index += 1) {
+      const blade = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.42, 4), material);
+      blade.rotation.z = Math.PI;
+      blade.rotation.y = index * Math.PI / 2;
+      blade.position.set(Math.cos(index * Math.PI / 2) * 0.22, 0, Math.sin(index * Math.PI / 2) * 0.22);
+      group.add(blade);
+    }
+    return group;
+  }
+
+  private createArrow(): THREE.Group {
+    const group = new THREE.Group();
+    const wood = new THREE.MeshStandardMaterial({ color: "#9b6841", roughness: 0.75 });
+    const metal = new THREE.MeshStandardMaterial({ color: "#d8d9c8", metalness: 0.6, roughness: 0.35 });
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 1.15, 6), wood);
+    shaft.rotation.x = Math.PI / 2;
+    group.add(shaft);
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.25, 6), metal);
+    tip.rotation.x = Math.PI / 2;
+    tip.position.z = 0.67;
+    group.add(tip);
+    for (const side of [-1, 1]) {
+      const feather = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.15, 0.23), metal);
+      feather.position.set(side * 0.05, 0, -0.5);
+      group.add(feather);
+    }
+    return group;
+  }
+
+  private createRoller(): THREE.Group {
+    const group = new THREE.Group();
+    const roller = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.55, 0.55, 0.85, 12),
+      new THREE.MeshStandardMaterial({ color: "#59645b", metalness: 0.42, roughness: 0.5 }),
+    );
+    roller.rotation.z = Math.PI / 2;
+    group.add(roller);
+    return group;
+  }
+
   private createTrail(kind: WeaponKind): THREE.Line {
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute("position", new THREE.Float32BufferAttribute(new Float32Array(6), 3));
     const material = new THREE.LineBasicMaterial({
-      color: kind === "rocket" ? "#ff9c62" : "#e7ff89",
+      color: kind === "rocket" ? "#ff9c62" : kind === "roller" ? "#d8c49b" : kind === "arrow" ? "#dce8ca" : "#e7ff89",
       transparent: true,
-      opacity: kind === "rocket" ? 0.7 : 0.95,
+      opacity: kind === "rocket" ? 0.7 : kind === "roller" ? 0.35 : 0.95,
     });
     return new THREE.Line(geometry, material);
   }
@@ -130,7 +181,7 @@ export class ProjectileSystem {
   private updateTrail(projectile: Projectile, direction: THREE.Vector3, progress: number): void {
     const positions = projectile.trail.geometry.getAttribute("position") as THREE.BufferAttribute;
     const distance = projectile.start.distanceTo(projectile.target) * progress;
-    const tailDistance = Math.max(0, distance - (projectile.kind === "rocket" ? 1.8 : 1.1));
+    const tailDistance = Math.max(0, distance - (projectile.kind === "rocket" ? 1.8 : projectile.kind === "roller" ? 2 : 1.1));
     const tail = projectile.start.clone().addScaledVector(direction, tailDistance);
     const head = projectile.object.position;
     positions.setXYZ(0, tail.x, tail.y, tail.z);

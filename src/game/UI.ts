@@ -1,10 +1,14 @@
-import type { GameCallbacks, ShopItem, ToolId, UpgradeLevel, VehicleId } from "./types.js";
+import { normalizeRoomCode, sanitizePlayerName } from "./MultiplayerSession.js";
+import { createUpgradeLevel } from "./types.js";
+import type { CheaterOptions, GameCallbacks, ShopItem, ToolId, UpgradeLevel, VehicleId } from "./types.js";
 
 function isToolId(value: string): value is ToolId {
   return value === "gloves" || value === "shears" || value === "car" || value === "blaster"
     || value === "rocket" || value === "gunner" || value === "tank" || value === "bus"
     || value === "food" || value === "sandals" || value === "farm" || value === "floats"
-    || value === "mower" || value === "plower";
+    || value === "mower" || value === "plower" || value === "factory" || value === "harvester"
+    || value === "shuriken" || value === "bow" || value === "saw" || value === "torch" || value === "astronaut"
+    || value === "medkit";
 }
 
 export class UI {
@@ -19,20 +23,52 @@ export class UI {
   private readonly pause = this.required<HTMLElement>("#pause-screen");
   private readonly shopItems = this.required<HTMLElement>("#shop-items");
   private readonly toast = this.required<HTMLElement>("#toast");
+  private roomCode = "";
   constructor(private readonly callbacks: GameCallbacks) {
-    this.required<HTMLButtonElement>("#new-game").addEventListener("click", callbacks.start);
+    this.required<HTMLButtonElement>("#new-game").addEventListener("click", () => callbacks.start("solo"));
+    this.required<HTMLButtonElement>("#cheater-mode").addEventListener("click", () => this.showCheaterOptions());
+    this.required<HTMLButtonElement>("#multiplayer-mode").addEventListener("click", () => this.showMultiplayerOptions());
+    this.required<HTMLButtonElement>("#start-cheater").addEventListener("click", () => {
+      const cheats: CheaterOptions = {
+        prices: this.required<HTMLSelectElement>("#cheat-prices").value as CheaterOptions["prices"],
+        terrain: this.required<HTMLSelectElement>("#cheat-terrain").value as CheaterOptions["terrain"],
+        grass: this.required<HTMLSelectElement>("#cheat-grass").value as CheaterOptions["grass"],
+        dayCycle: this.required<HTMLSelectElement>("#cheat-day-cycle").value as CheaterOptions["dayCycle"],
+      };
+      callbacks.start("cheater", cheats);
+    });
+    for (const button of document.querySelectorAll<HTMLButtonElement>(".back-to-modes")) {
+      button.addEventListener("click", () => this.showModeOptions());
+    }
+    this.required<HTMLButtonElement>("#create-room").addEventListener("click", () => {
+      void this.createRoom(callbacks);
+    });
+    this.required<HTMLButtonElement>("#multiplayer-room").addEventListener("click", () => {
+      void this.copyRoomCode();
+    });
+    this.required<HTMLButtonElement>("#join-room").addEventListener("click", () => {
+      void this.joinRoom(callbacks);
+    });
     this.required<HTMLButtonElement>("#pause-game").addEventListener("click", callbacks.pause);
     this.required<HTMLButtonElement>("#resume-game").addEventListener("click", callbacks.resume);
     this.required<HTMLButtonElement>("#quit-game").addEventListener("click", callbacks.quit);
     this.required<HTMLButtonElement>("#shop-open").addEventListener("click", () => this.setShopOpen(true));
     this.required<HTMLButtonElement>("#inventory-open").addEventListener("click", () => this.setInventoryOpen(true));
-    this.required<HTMLButtonElement>("#fire-tool").addEventListener("click", callbacks.fire);
+    const fireTool = this.required<HTMLButtonElement>("#fire-tool");
+    fireTool.addEventListener("pointerdown", (event) => {
+      event.preventDefault();
+      callbacks.fireDown();
+    });
+    window.addEventListener("pointerup", callbacks.fireUp);
+    fireTool.addEventListener("click", (event) => {
+      if (event.detail === 0) callbacks.fire();
+    });
     this.required<HTMLButtonElement>("#mobile-fire").addEventListener("click", (event) => {
       if (event.detail === 0) callbacks.fire();
     });
     this.required<HTMLButtonElement>("#perspective-toggle").addEventListener("click", callbacks.togglePerspective);
     this.required<HTMLElement>("#cutscene-screen").addEventListener("pointerdown", () => this.nextDialogue());
-    this.required<HTMLButtonElement>("#restart-game").addEventListener("click", callbacks.start);
+    this.required<HTMLButtonElement>("#restart-game").addEventListener("click", () => callbacks.start("solo"));
 
     for (const closeButton of document.querySelectorAll<HTMLButtonElement>("[data-close='shop']")) {
       closeButton.addEventListener("click", () => this.setShopOpen(false));
@@ -75,13 +111,14 @@ export class UI {
     mobileFire.addEventListener("pointerdown", (event) => {
       event.preventDefault();
       mobileFire.setPointerCapture(event.pointerId);
-      callbacks.fire();
+      callbacks.fireDown();
       stopMobileFire();
       fireRepeat = window.setInterval(callbacks.fire, 200);
     });
     for (const eventName of ["pointerup", "pointerleave", "pointercancel"]) {
       mobileFire.addEventListener(eventName, (event) => {
         if (eventName === "pointerleave" && event instanceof PointerEvent && mobileFire.hasPointerCapture(event.pointerId)) return;
+        if (eventName === "pointerup" || eventName === "pointercancel") callbacks.fireUp();
         stopMobileFire();
       });
     }
@@ -104,6 +141,10 @@ export class UI {
     this.required<HTMLElement>("#death-screen").classList.add("is-hidden");
     this.ending.classList.add("is-hidden");
     this.ending.classList.remove("is-revealed", "is-fading-out");
+    this.showModeOptions();
+    this.roomCode = "";
+    this.required<HTMLElement>("#multiplayer-room").classList.add("is-hidden");
+    this.setMultiplayerHud(false);
   }
 
   showLoading(): void {
@@ -204,7 +245,7 @@ export class UI {
   }
 
   updateHud(blades: number, elapsedSeconds: number, passiveRate = 0): void {
-    this.required<HTMLElement>("#blade-count").innerHTML = `${blades.toLocaleString()} <span class="blade-icon">✳</span>`;
+    this.setGrassAmount(this.required<HTMLElement>("#blade-count"), blades.toLocaleString(), "blade-icon");
     const minutes = Math.floor(elapsedSeconds / 60).toString().padStart(2, "0");
     const seconds = Math.floor(elapsedSeconds % 60).toString().padStart(2, "0");
     this.required<HTMLElement>("#time-played").textContent = `${minutes}:${seconds}`;
@@ -248,8 +289,10 @@ export class UI {
 
       const action = document.createElement("button");
       action.className = `button item-action${item.selected ? " button-equipped" : ""}`;
-      action.textContent = item.selected ? "Equipped" : item.pending ? "On its way" : item.owned ? "Equip" : `${item.price} ✳`;
-      action.disabled = item.selected || item.pending;
+      const passive = item.id === "torch" || item.id === "astronaut";
+      if (item.id === "medkit") this.setGrassAmount(action, item.price.toLocaleString(), "blade-icon");
+      else action.textContent = item.selected ? "Equipped" : item.pending ? "On its way" : item.owned ? passive ? "Owned" : "Equip" : `${item.price.toLocaleString()}`;
+      action.disabled = item.selected || item.pending || item.owned && passive;
       action.addEventListener("click", () => this.callbacks.shopAction(item.id));
 
       row.append(icon, details, action);
@@ -257,7 +300,7 @@ export class UI {
     }
   }
 
-  updateInventory(ids: ToolId[], equipped: ToolId | null, upgrades: Map<ToolId, UpgradeLevel>): void {
+  updateInventory(ids: ToolId[], equipped: ToolId | null, upgrades: Map<ToolId, UpgradeLevel>, priceMultiplier = 1, medkitCount = 0): void {
     const items = this.required<HTMLElement>("#inventory-items");
     items.replaceChildren();
     if (ids.length === 0) {
@@ -268,8 +311,8 @@ export class UI {
       return;
     }
     for (const id of ids) {
-      if (id === "food") continue;
-      const level = upgrades.get(id) ?? { multiplier: 1, speed: 1, radius: 1, shots: 1, velocity: 1 };
+      if (id === "food" || id === "farm" || id === "factory") continue;
+      const level = upgrades.get(id) ?? createUpgradeLevel();
       const row = document.createElement("article");
       row.className = "inventory-item";
       const icon = document.createElement("div");
@@ -282,15 +325,17 @@ export class UI {
       const title = document.createElement("h3");
       title.textContent = this.itemName(id);
       const stats = document.createElement("p");
-      stats.textContent = this.upgradeSummary(id, level);
+      stats.textContent = id === "medkit" ? `${medkitCount} available · restores up to 50 HP` : this.upgradeSummary(id, level);
       details.append(title, stats);
       const equip = document.createElement("button");
       equip.className = "button item-action";
-      equip.textContent = equipped === id ? "Unequip" : "Equip";
-      equip.addEventListener("click", () => this.callbacks.inventoryAction(id));
+      const passive = id === "astronaut" || id === "torch";
+      equip.textContent = id === "medkit" ? "Use (+50 HP)" : passive ? "Always on" : equipped === id ? "Unequip" : "Equip";
+      equip.disabled = passive;
+      if (!passive) equip.addEventListener("click", () => this.callbacks.inventoryAction(id));
       row.append(icon, details, equip);
 
-      const upgradesList = this.upgradeButtons(id, level);
+      const upgradesList = this.upgradeButtons(id, level, priceMultiplier);
       if (upgradesList) row.append(upgradesList);
       items.append(row);
     }
@@ -302,7 +347,7 @@ export class UI {
     if (vehicle) {
       const labels: Record<VehicleId, string> = {
         car: "ROAD TRIP", gunner: "GRASS ROVER", tank: "FIELD TANK", bus: "DOUBLE DECA BUS",
-        mower: "LAWN MOWER", plower: "ROLLER PLOWER",
+        mower: "LAWN MOWER", plower: "PLOUGHER", harvester: "COMBINE HARVESTER",
       };
       badge.textContent = labels[vehicle];
     }
@@ -320,9 +365,42 @@ export class UI {
     }
   }
 
-  setBiome(biome: "open" | "savannah" | "pond" | "forest"): void {
-    const labels = { open: "THE OPEN FIELD", savannah: "THE SAVANNAH", pond: "POND", forest: "DEEP FOREST" };
+  setBiome(biome: "open" | "savannah" | "pond" | "forest" | "ice" | "volcanic"): void {
+    const labels = { open: "THE OPEN FIELD", savannah: "THE SAVANNAH", pond: "POND", forest: "DEEP FOREST", ice: "ICE FIELDS", volcanic: "VOLCANIC FIELDS" };
     this.required<HTMLElement>("#biome-name").textContent = labels[biome];
+  }
+
+  setRoomCode(code: string): void {
+    const room = this.required<HTMLButtonElement>("#multiplayer-room");
+    this.roomCode = code;
+    room.textContent = `ROOM ${code}`;
+    room.setAttribute("aria-label", `Copy room code ${code}`);
+    room.classList.remove("is-hidden");
+  }
+
+  setMultiplayerHud(enabled: boolean): void {
+    this.required<HTMLElement>("#multiplayer-hud").classList.toggle("is-hidden", !enabled);
+  }
+
+  updateMultiplayerHud(health: number, players: number): void {
+    const normalizedHealth = Math.max(0, Math.min(100, health));
+    const roundedHealth = Math.round(normalizedHealth);
+    this.required<HTMLElement>("#player-health").textContent = roundedHealth.toString();
+    const healthBar = this.required<HTMLElement>(".health-bar");
+    healthBar.setAttribute("aria-valuenow", roundedHealth.toString());
+    const fill = this.required<HTMLElement>("#health-bar-fill");
+    fill.style.width = `${normalizedHealth}%`;
+    fill.classList.toggle("is-warning", normalizedHealth <= 60 && normalizedHealth > 30);
+    fill.classList.toggle("is-danger", normalizedHealth <= 30);
+    this.required<HTMLElement>("#player-count").textContent = players.toString();
+  }
+
+  setDayPhase(phase: "DAY" | "EVENING" | "NIGHT" | "CYCLE OFF"): void {
+    this.required<HTMLElement>("#day-phase").textContent = phase;
+  }
+
+  setMultiplayerStatus(message: string): void {
+    this.required<HTMLElement>("#multiplayer-status").textContent = message;
   }
 
   setKeyboardInputDetected(detected: boolean): void {
@@ -349,7 +427,9 @@ export class UI {
       blaster: "Grass penetrator", rocket: "Rocket launcher", gunner: "Grass rover",
       tank: "Field tank", bus: "Double deca bus", food: "Field food",
       sandals: "Trail sandals", farm: "Field farm", floats: "Pond floats",
-      mower: "Lawnmower", plower: "Roller plower",
+      mower: "Lawnmower", plower: "Plougher", factory: "Grass factory", harvester: "Combine harvester",
+      shuriken: "Shurikens", bow: "Bow and arrow", saw: "Clearing saw", torch: "Trail torch", astronaut: "Astronaut suit",
+      medkit: "Med kit",
     };
     return names[id];
   }
@@ -357,16 +437,23 @@ export class UI {
   private upgradeSummary(id: ToolId, level: UpgradeLevel): string {
     if (id === "shears") return `Harvest x${level.multiplier}`;
     if (id === "gloves") return `Punch speed x${level.speed} · Shockwave ${level.radius}m`;
-    if (id === "blaster" || id === "gunner") return `Speed x${level.speed} · Shots x${level.shots}`;
-    if (id === "rocket" || id === "tank") return `Speed x${level.speed} · Radius x${level.radius} · Rockets x${level.shots}`;
-    if (id === "car" || id === "bus") return `Vehicle speed x${level.velocity}`;
-    if (id === "mower" || id === "plower") return `Vehicle speed x${level.velocity} · Clearing x${level.multiplier}`;
+    if (id === "blaster") return `Speed x${level.speed} · Shots x${level.shots}`;
+    if (id === "rocket") return `Speed x${level.speed} · Radius x${level.radius} · Rockets x${level.shots}`;
+    if (id === "gunner") return `Vehicle x${level.velocity} · Fire x${level.speed} · Shots x${level.shots} · Torch x${level.torch}`;
+    if (id === "tank") return `Vehicle x${level.velocity} · Fire x${level.speed} · Blast x${level.radius} · Rockets x${level.shots} · Torch x${level.torch}`;
+    if (id === "car" || id === "bus") return `Vehicle speed x${level.velocity} · Torch x${level.torch}`;
+    if (id === "mower" || id === "harvester") return `Vehicle speed x${level.velocity} · Clearing x${level.multiplier} · Torch x${level.torch}`;
+    if (id === "plower") return `Speed x${level.velocity} · Width x${level.width} · Rollers x${level.rollers} · Torch x${level.torch}`;
+    if (id === "shuriken") return `Throw speed x${level.speed} · Harvest x${level.multiplier}`;
+    if (id === "bow") return `Draw speed x${level.speed} · Harvest x${level.multiplier}`;
+    if (id === "saw") return `Reach x${level.length}`;
+    if (id === "torch") return `Brightness x${level.torch}`;
     if (id === "sandals") return `Walking speed x${level.speed}`;
     if (id === "floats") return "Walk over ponds while owned";
     return "Ready";
   }
 
-  private upgradeButtons(id: ToolId, level: UpgradeLevel): HTMLElement | null {
+  private upgradeButtons(id: ToolId, level: UpgradeLevel, priceMultiplier: number): HTMLElement | null {
     let upgrades: Array<{ key: keyof UpgradeLevel; label: string; value: number; max: number }> = [];
     if (id === "shears") upgrades = [{ key: "multiplier", label: "Harvest", value: level.multiplier, max: 50 }];
     if (id === "gloves") upgrades = [
@@ -382,20 +469,62 @@ export class UI {
       { key: "radius", label: "Blast radius", value: level.radius, max: 10 },
       { key: "shots", label: "Rockets", value: level.shots, max: 8 },
     ];
-    if (id === "car" || id === "bus") upgrades = [{ key: "velocity", label: "Top speed", value: level.velocity, max: 10 }];
-    if (id === "mower" || id === "plower") upgrades = [
+    if (id === "car" || id === "bus") upgrades = [
+      { key: "velocity", label: "Top speed", value: level.velocity, max: 10 },
+      { key: "torch", label: "Torch", value: level.torch, max: 8 },
+    ];
+    if (id === "mower") upgrades = [
       { key: "velocity", label: "Top speed", value: level.velocity, max: 10 },
       { key: "multiplier", label: "Clearing", value: level.multiplier, max: 10 },
+      { key: "torch", label: "Torch", value: level.torch, max: 8 },
     ];
     if (id === "sandals") upgrades = [{ key: "speed", label: "Walk speed", value: level.speed, max: 8 }];
+    if (id === "plower") upgrades = [
+      { key: "velocity", label: "Top speed", value: level.velocity, max: 8 },
+      { key: "width", label: "Plough width", value: level.width, max: 8 },
+      { key: "rollers", label: "Rollers/min", value: level.rollers, max: 4 },
+      { key: "torch", label: "Torch", value: level.torch, max: 8 },
+    ];
+    if (id === "harvester") upgrades = [
+      { key: "velocity", label: "Top speed", value: level.velocity, max: 8 },
+      { key: "multiplier", label: "Harvest", value: level.multiplier, max: 8 },
+      { key: "torch", label: "Torch", value: level.torch, max: 8 },
+    ];
+    if (id === "shuriken") upgrades = [
+      { key: "speed", label: "Throw speed", value: level.speed, max: 8 },
+      { key: "multiplier", label: "Harvest", value: level.multiplier, max: 8 },
+    ];
+    if (id === "bow") upgrades = [
+      { key: "speed", label: "Draw speed", value: level.speed, max: 8 },
+      { key: "multiplier", label: "Harvest", value: level.multiplier, max: 8 },
+    ];
+    if (id === "saw") upgrades = [{ key: "length", label: "Reach", value: level.length, max: 8 }];
+    if (id === "torch") upgrades = [{ key: "torch", label: "Brightness", value: level.torch, max: 8 }];
+    if (id === "plower") upgrades = [
+      { key: "velocity", label: "Top speed", value: level.velocity, max: 8 },
+      { key: "width", label: "Plough width", value: level.width, max: 8 },
+      { key: "rollers", label: "Rollers/min", value: level.rollers, max: 4 },
+    ];
+    if (id === "harvester") upgrades = [
+      { key: "velocity", label: "Top speed", value: level.velocity, max: 8 },
+      { key: "multiplier", label: "Harvest", value: level.multiplier, max: 8 },
+    ];
+    if (id === "gunner") upgrades.push(
+      { key: "velocity", label: "Top speed", value: level.velocity, max: 8 },
+      { key: "torch", label: "Torch", value: level.torch, max: 8 },
+    );
+    if (id === "tank") upgrades.push(
+      { key: "velocity", label: "Top speed", value: level.velocity, max: 8 },
+      { key: "torch", label: "Torch", value: level.torch, max: 8 },
+    );
     if (upgrades.length === 0) return null;
     const panel = document.createElement("div");
     panel.className = "inventory-upgrades";
     for (const upgrade of upgrades) {
       const button = document.createElement("button");
       button.className = "upgrade-button";
-      const cost = Math.round(100 * (upgrade.value ** 2) * 1.5);
-      button.textContent = `${upgrade.label} x${upgrade.value}${upgrade.value >= upgrade.max ? " · MAX" : ` · ${cost} ✳`}`;
+      const cost = Math.max(1, Math.round(100 * (upgrade.value ** 2) * 1.5 * priceMultiplier));
+      button.textContent = `${upgrade.label} x${upgrade.value}${upgrade.value >= upgrade.max ? " · MAX" : ` · ${cost}`}`;
       button.disabled = upgrade.value >= upgrade.max;
       button.addEventListener("click", () => this.callbacks.upgradeAction(id, upgrade.key));
       panel.append(button);
@@ -405,7 +534,7 @@ export class UI {
 
   private iconFor(id: ToolId): string {
     const icons: Record<ToolId, string> = {
-      gloves: "✳",
+      gloves: "●",
       shears: "✂",
       car: "↗",
       blaster: "◎",
@@ -419,8 +548,133 @@ export class UI {
       floats: "◉",
       mower: "▰",
       plower: "▱",
+      factory: "▥",
+      harvester: "▰",
+      shuriken: "✣",
+      bow: "➶",
+      saw: "◉",
+      torch: "♨",
+      astronaut: "◌",
+      medkit: "+",
     };
     return icons[id];
+  }
+
+  private showModeOptions(): void {
+    this.required<HTMLElement>("#mode-menu").classList.remove("is-hidden");
+    this.required<HTMLElement>("#cheater-panel").classList.add("is-hidden");
+    this.required<HTMLElement>("#multiplayer-panel").classList.add("is-hidden");
+  }
+
+  private setGrassAmount(element: HTMLElement, amount: string, iconClass: string): void {
+    const icon = document.createElement("img");
+    icon.className = iconClass;
+    icon.src = "./grass.svg";
+    icon.alt = "";
+    icon.setAttribute("aria-hidden", "true");
+    element.replaceChildren(document.createTextNode(`${amount} `), icon);
+  }
+
+  private async copyRoomCode(): Promise<void> {
+    if (!this.roomCode) return;
+    try {
+      if (navigator.clipboard?.writeText) {
+        try {
+          await navigator.clipboard.writeText(this.roomCode);
+        } catch {
+          if (!this.copyRoomCodeFallback()) throw new Error("Clipboard access was denied by the browser.");
+        }
+      } else if (!this.copyRoomCodeFallback()) {
+        throw new Error("Clipboard access is unavailable in this browser.");
+      }
+      this.announce("Room code copied.");
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : "Clipboard access was denied.";
+      this.announce(`Could not copy the room code. ${reason} Code: ${this.roomCode}`);
+    }
+  }
+
+  private copyRoomCodeFallback(): boolean {
+    const input = document.createElement("textarea");
+    input.value = this.roomCode;
+    input.readOnly = true;
+    input.setAttribute("aria-hidden", "true");
+    input.style.position = "fixed";
+    input.style.opacity = "0";
+    document.body.append(input);
+    input.select();
+    try {
+      return document.execCommand("copy");
+    } finally {
+      input.remove();
+    }
+  }
+
+  private showCheaterOptions(): void {
+    this.required<HTMLElement>("#mode-menu").classList.add("is-hidden");
+    this.required<HTMLElement>("#multiplayer-panel").classList.add("is-hidden");
+    this.required<HTMLElement>("#cheater-panel").classList.remove("is-hidden");
+  }
+
+  private showMultiplayerOptions(): void {
+    this.required<HTMLElement>("#mode-menu").classList.add("is-hidden");
+    this.required<HTMLElement>("#cheater-panel").classList.add("is-hidden");
+    this.required<HTMLElement>("#multiplayer-panel").classList.remove("is-hidden");
+    this.setMultiplayerStatus("");
+  }
+
+  private async createRoom(callbacks: GameCallbacks): Promise<void> {
+    const nameInput = this.required<HTMLInputElement>("#multiplayer-name");
+    const name = sanitizePlayerName(nameInput.value);
+    if (!name) {
+      this.setMultiplayerStatus("Choose a name first.");
+      return;
+    }
+    nameInput.value = name;
+    const button = this.required<HTMLButtonElement>("#create-room");
+    button.disabled = true;
+    this.setMultiplayerStatus("Opening a free peer-to-peer room…");
+    try {
+      const options: CheaterOptions = {
+        prices: this.required<HTMLSelectElement>("#room-prices").value as CheaterOptions["prices"],
+        terrain: this.required<HTMLSelectElement>("#room-terrain").value as CheaterOptions["terrain"],
+        grass: this.required<HTMLSelectElement>("#room-grass").value as CheaterOptions["grass"],
+        dayCycle: this.required<HTMLSelectElement>("#room-day-cycle").value as CheaterOptions["dayCycle"],
+      };
+      const code = await callbacks.createRoom(name, this.required<HTMLInputElement>("#shared-grass").checked, options);
+      this.setRoomCode(code);
+      this.setMultiplayerStatus(`Share this code: ${code}`);
+    } catch (error) {
+      this.setMultiplayerStatus(error instanceof Error ? error.message : "Could not create the room.");
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  private async joinRoom(callbacks: GameCallbacks): Promise<void> {
+    const nameInput = this.required<HTMLInputElement>("#multiplayer-name");
+    const name = sanitizePlayerName(nameInput.value);
+    if (!name) {
+      this.setMultiplayerStatus("Choose a name first.");
+      return;
+    }
+    const code = normalizeRoomCode(this.required<HTMLInputElement>("#room-code-input").value);
+    if (!code) {
+      this.setMultiplayerStatus("Enter the 8-character host code.");
+      return;
+    }
+    nameInput.value = name;
+    const button = this.required<HTMLButtonElement>("#join-room");
+    button.disabled = true;
+    this.setMultiplayerStatus("Connecting directly to the room…");
+    try {
+      await callbacks.joinRoom(name, code);
+      this.setRoomCode(code);
+    } catch (error) {
+      this.setMultiplayerStatus(error instanceof Error ? error.message : "Could not join the room.");
+    } finally {
+      button.disabled = false;
+    }
   }
 
   private required<T extends HTMLElement>(selector: string): T {
