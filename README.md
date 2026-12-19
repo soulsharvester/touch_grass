@@ -9,6 +9,16 @@ npm install
 npm run dev
 ```
 
+## Upload to itch.io
+
+Build the browser game and create a ZIP with `index.html` and its assets at the archive root:
+
+```sh
+npm run build:itch
+```
+
+Upload `touch-grass-itch-compatible.zip` to a new itch.io project, set the project kind to **HTML**, and enable **This file will be played in the browser** for the uploaded ZIP.
+
 ## Controls
 
 - **WASD / arrow keys**: Move
