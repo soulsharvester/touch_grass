@@ -20,6 +20,17 @@ test("farms produce passive grass at their biome rate and clear cleanly", () => 
   assert.equal(farms.update(60), 0);
 });
 
+test("factories produce ten thousand grass per minute", () => {
+  const scene = new THREE.Scene();
+  const farms = new FarmSystem(scene);
+  farms.plantFactoryAt(new THREE.Vector3(8, 0, -4));
+  assert.equal(farms.factoryCount, 1);
+  assert.equal(farms.productionPerMinute, 10_000);
+  assert.equal(farms.update(60), 10_000);
+  farms.clear();
+  assert.equal(farms.factoryCount, 0);
+});
+
 test("ending cutscene completes the return-home animation", () => {
   const scene = new THREE.Scene();
   const cutscene = new OpeningCutscene(scene);
@@ -67,7 +78,8 @@ test("walking movement detects and blocks entry into ponds", () => {
   field.updateAround(new THREE.Vector3(pondChunk.x * 48 + 24, 0, pondChunk.z * 48 + 24));
   let pondCenter;
   scene.traverse((object) => {
-    if (!pondCenter && object instanceof THREE.Mesh && object.geometry instanceof THREE.CircleGeometry) {
+    if (!pondCenter && object instanceof THREE.Mesh && object.geometry instanceof THREE.CircleGeometry
+      && object.material instanceof THREE.MeshStandardMaterial && object.material.color.getHexString() === "58a3a8") {
       pondCenter = object.position.clone();
     }
   });
@@ -92,7 +104,8 @@ test("pond traversal is allowed for protected movement", () => {
   field.updateAround(new THREE.Vector3(pondChunk.x * 48 + 24, 0, pondChunk.z * 48 + 24));
   let pondCenter;
   scene.traverse((object) => {
-    if (!pondCenter && object instanceof THREE.Mesh && object.geometry instanceof THREE.CircleGeometry) {
+    if (!pondCenter && object instanceof THREE.Mesh && object.geometry instanceof THREE.CircleGeometry
+      && object.material instanceof THREE.MeshStandardMaterial && object.material.color.getHexString() === "58a3a8") {
       pondCenter = object.position.clone();
     }
   });
@@ -101,6 +114,32 @@ test("pond traversal is allowed for protected movement", () => {
   const collision = field.resolveMovement(from, pondCenter, 0.42, true);
   assert.equal(collision.pond, false);
   assert.deepEqual(collision.position, pondCenter);
+  field.dispose();
+});
+
+test("sandals protect movement through powdered snow", () => {
+  const scene = new THREE.Scene();
+  const field = new GrassField(scene);
+  let iceChunk;
+  for (let x = -12; x <= 12 && !iceChunk; x += 1) {
+    for (let z = -12; z <= 12 && !iceChunk; z += 1) {
+      if (field.biomeAt(new THREE.Vector3(x * 48, 0, z * 48)) === "ice") iceChunk = { x, z };
+    }
+  }
+  assert.ok(iceChunk, "an ice biome should exist in the explored area");
+  field.updateAround(new THREE.Vector3(iceChunk.x * 48 + 24, 0, iceChunk.z * 48 + 24));
+  let snowCenter;
+  scene.traverse((object) => {
+    if (!snowCenter && object instanceof THREE.Mesh && object.geometry instanceof THREE.CircleGeometry
+      && object.material instanceof THREE.MeshStandardMaterial && object.material.color.getHexString() === "e1f4f4") {
+      snowCenter = object.position.clone();
+    }
+  });
+  assert.ok(snowCenter, "powdered snow should be generated in an ice biome");
+  const from = snowCenter.clone().add(new THREE.Vector3(8, 0, 0));
+  const collision = field.resolveMovement(from, snowCenter, 0.42, false, false, true);
+  assert.equal(collision.hazard, undefined);
+  assert.deepEqual(collision.position, snowCenter);
   field.dispose();
 });
 

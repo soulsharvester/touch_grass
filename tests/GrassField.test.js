@@ -22,6 +22,20 @@ test("grass hit by a shot is removed and can regrow", () => {
   field.dispose();
 });
 
+test("grass can be harvested continuously along a segment", () => {
+  const field = new GrassField(new THREE.Scene());
+  const origin = new THREE.Vector3(0, 1, 0);
+  field.updateAround(origin);
+  const target = field.findShotTarget(origin, new THREE.Vector3(0, 0, -1));
+  assert.ok(target);
+
+  const result = field.harvestAlongSegment(target, target.clone().add(new THREE.Vector3(0, 0, 0.02)), 0.02, 2);
+  assert.ok(result.count > 0);
+  assert.ok(result.blades > 0);
+  assert.equal(field.harvestNear(target, 0.02, 2).count, 0);
+  field.dispose();
+});
+
 test("streamed grass patches are deterministic when revisited", () => {
   const origin = new THREE.Vector3(0, 0, 0);
   const direction = new THREE.Vector3(0, 0, -1);

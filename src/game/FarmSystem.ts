@@ -6,15 +6,23 @@ interface Farm {
   rate: number;
 }
 
+interface Factory {
+  group: THREE.Group;
+  rate: number;
+}
+
 const FARM_RATES: Record<FieldBiome, number> = {
   open: 500,
   savannah: 1000,
   pond: 2000,
   forest: 1500,
+  ice: 1800,
+  volcanic: 2500,
 };
 
 export class FarmSystem {
   private readonly farms: Farm[] = [];
+  private readonly factories: Factory[] = [];
   private fractionalIncome = 0;
 
   constructor(private readonly scene: THREE.Scene) {}
@@ -24,15 +32,30 @@ export class FarmSystem {
   }
 
   get productionPerMinute(): number {
-    return this.farms.reduce((total, farm) => total + farm.rate, 0);
+    return this.farms.reduce((total, farm) => total + farm.rate, 0)
+      + this.factories.reduce((total, factory) => total + factory.rate, 0);
   }
 
-  plantNear(position: THREE.Vector3, biome: FieldBiome): void {
+  get factoryCount(): number {
+    return this.factories.length;
+  }
+
+  plantNear(position: THREE.Vector3, biome: FieldBiome): THREE.Vector3 {
     const index = this.farms.length;
     const angle = index * 2.399;
     const distance = 3 + Math.sqrt(index) * 2.2;
+    const farmPosition = new THREE.Vector3(
+      position.x + Math.cos(angle) * distance,
+      0,
+      position.z + Math.sin(angle) * distance,
+    );
+    this.plantAt(farmPosition, biome);
+    return farmPosition;
+  }
+
+  plantAt(position: THREE.Vector3, biome: FieldBiome): void {
     const farm = new THREE.Group();
-    farm.position.set(position.x + Math.cos(angle) * distance, 0, position.z + Math.sin(angle) * distance);
+    farm.position.copy(position);
 
     const soil = new THREE.Mesh(
       new THREE.BoxGeometry(2.4, 0.1, 2.4),
@@ -70,6 +93,41 @@ export class FarmSystem {
     this.farms.push({ group: farm, rate: FARM_RATES[biome] });
   }
 
+  plantFactoryNear(position: THREE.Vector3): THREE.Vector3 {
+    const index = this.factories.length;
+    const angle = index * 2.399 + Math.PI / 4;
+    const distance = 4 + Math.sqrt(index) * 2.4;
+    const factoryPosition = new THREE.Vector3(
+      position.x + Math.cos(angle) * distance,
+      0,
+      position.z + Math.sin(angle) * distance,
+    );
+    this.plantFactoryAt(factoryPosition);
+    return factoryPosition;
+  }
+
+  plantFactoryAt(position: THREE.Vector3): void {
+    const factory = new THREE.Group();
+    factory.position.copy(position);
+
+    const shell = new THREE.MeshStandardMaterial({ color: "#67716a", metalness: 0.35, roughness: 0.62 });
+    const trim = new THREE.MeshStandardMaterial({ color: "#d98a54", roughness: 0.75 });
+    const building = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.8, 2), shell);
+    building.position.y = 0.9;
+    building.castShadow = true;
+    factory.add(building);
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(1.75, 0.8, 4), trim);
+    roof.position.y = 2.2;
+    roof.rotation.y = Math.PI / 4;
+    roof.castShadow = true;
+    factory.add(roof);
+    const chimney = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.24, 0.9, 8), shell);
+    chimney.position.set(0.65, 2.25, -0.5);
+    factory.add(chimney);
+    this.scene.add(factory);
+    this.factories.push({ group: factory, rate: 10_000 });
+  }
+
   update(delta: number): number {
     this.fractionalIncome += this.productionPerMinute * delta / 60;
     const earned = Math.floor(this.fractionalIncome);
@@ -78,16 +136,19 @@ export class FarmSystem {
   }
 
   clear(): void {
-    for (const farm of this.farms) {
-      this.scene.remove(farm.group);
-      farm.group.traverse((object) => {
-        if (!(object instanceof THREE.Mesh)) return;
-        object.geometry.dispose();
-        const materials = Array.isArray(object.material) ? object.material : [object.material];
-        for (const material of materials) material.dispose();
-      });
-    }
+    for (const producer of [...this.farms, ...this.factories]) this.removeProducer(producer.group);
     this.farms.length = 0;
+    this.factories.length = 0;
     this.fractionalIncome = 0;
+  }
+
+  private removeProducer(group: THREE.Group): void {
+    this.scene.remove(group);
+    group.traverse((object) => {
+      if (!(object instanceof THREE.Mesh)) return;
+      object.geometry.dispose();
+      const materials = Array.isArray(object.material) ? object.material : [object.material];
+      for (const material of materials) material.dispose();
+    });
   }
 }

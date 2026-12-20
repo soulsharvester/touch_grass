@@ -29,7 +29,17 @@ Upload `touch-grass-itch-compatible.zip` to a new itch.io project, set the proje
 - **Escape**: Pause or resume
 - **Field shop**: Buy and equip tools with collected blades
 
-The field streams in as you explore, and cleared grass tumbles away before growing back. Items arrive by drone; walk up to the dropped package to collect your purchase. The shop includes gloves, snippers, a grass blaster, a rocket launcher, a car, a gunner car, and a tank.
+The field streams in as you explore, and cleared grass tumbles away before growing back. Items arrive by drone; walk up to the dropped package to collect your purchase. The shop includes new weapons, vehicles, a harvester, a plougher, farms and factories, a torch, and an astronaut suit. Ice and volcanic regions add terrain hazards, while the day/evening/night cycle changes the lighting.
+
+## Game modes and multiplayer
+
+Choose **Solo**, **Cheater**, or **Multiplayer** from the start menu. Cheater mode offers local price, terrain, and grass-density options. Multiplayer supports up to four people in a room, with either shared grass or individual scores. Create a room and share its eight-character code, or enter a friend's code to join. Players can harvest together, see each other move, and use vehicles and weapons against one another.
+
+Multiplayer uses Trystero's free public discovery relays to find peers and direct WebRTC connections for gameplay. It does not use a paid game server, account, API key, or TURN relay, so it has no service bill. Direct peer-to-peer connectivity is not possible on every network, and the free public discovery relays are not guaranteed to be available indefinitely.
+
+Because there is no authoritative game server, multiplayer state is peer-hosted and is not cheat-proof.
+
+See [MULTIPLAYER.md](./MULTIPLAYER.md) for the network flow, synchronized state, cost constraints, and known limitations.
 
 ## Publish with GitHub Pages
 
