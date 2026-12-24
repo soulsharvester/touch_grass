@@ -211,6 +211,21 @@ export class GrassField {
     return nearest.chunk.blades[nearest.index].position.clone();
   }
 
+  findGrassTarget(position: THREE.Vector3, radius: number): THREE.Vector3 | null {
+    let nearest: THREE.Vector3 | null = null;
+    let nearestDistance = radius * radius;
+    for (const chunk of this.chunks.values()) {
+      for (const blade of chunk.blades) {
+        if (!blade.active) continue;
+        const distance = blade.position.distanceToSquared(position);
+        if (distance >= nearestDistance) continue;
+        nearest = blade.position.clone();
+        nearestDistance = distance;
+      }
+    }
+    return nearest;
+  }
+
   findPondNear(position: THREE.Vector3, radius = 2.2): boolean {
     for (const chunk of this.chunks.values()) {
       if (!chunk.pond) continue;

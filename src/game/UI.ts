@@ -1,6 +1,6 @@
 import { normalizeRoomCode, sanitizePlayerName } from "./MultiplayerSession.js";
 import { createUpgradeLevel } from "./types.js";
-import type { CheaterOptions, GameCallbacks, ShopItem, ToolId, UpgradeLevel, VehicleId } from "./types.js";
+import type { BotIntelligence, CheaterOptions, GameCallbacks, ShopItem, ToolId, UpgradeLevel, VehicleId } from "./types.js";
 
 function isToolId(value: string): value is ToolId {
   return value === "gloves" || value === "shears" || value === "car" || value === "blaster"
@@ -28,6 +28,31 @@ export class UI {
     this.required<HTMLButtonElement>("#new-game").addEventListener("click", () => callbacks.start("solo"));
     this.required<HTMLButtonElement>("#cheater-mode").addEventListener("click", () => this.showCheaterOptions());
     this.required<HTMLButtonElement>("#multiplayer-mode").addEventListener("click", () => this.showMultiplayerOptions());
+    this.required<HTMLButtonElement>("#true-multiplayer-tab").addEventListener("click", () => this.showMultiplayerTab("true"));
+    this.required<HTMLButtonElement>("#bot-multiplayer-tab").addEventListener("click", () => this.showMultiplayerTab("bot"));
+    this.required<HTMLButtonElement>("#start-bot-mode").addEventListener("click", () => {
+      const count = Number(this.required<HTMLSelectElement>("#bot-count").value);
+      const behaviour = this.required<HTMLSelectElement>("#bot-behaviour").value as "friendly" | "hostile";
+      const hostility = this.required<HTMLSelectElement>("#bot-hostility").value as "easy" | "medium" | "hard";
+      const intelligence = this.required<HTMLSelectElement>("#bot-intelligence").value as BotIntelligence;
+      const sharedGrass = this.required<HTMLSelectElement>("#bot-share-grass").value === "shared";
+      const options: CheaterOptions = {
+        prices: this.required<HTMLSelectElement>("#bot-prices").value as CheaterOptions["prices"],
+        terrain: this.required<HTMLSelectElement>("#bot-terrain").value as CheaterOptions["terrain"],
+        grass: "normal",
+        dayCycle: "normal",
+      };
+      callbacks.startBots(count, behaviour, hostility, intelligence, sharedGrass, options);
+    });
+    const botBehaviour = this.required<HTMLSelectElement>("#bot-behaviour");
+    const botHostility = this.required<HTMLSelectElement>("#bot-hostility");
+    const updateBotHostilityControl = (): void => {
+      const friendly = botBehaviour.value === "friendly";
+      botHostility.disabled = friendly;
+      this.required<HTMLElement>("#bot-hostility-label").classList.toggle("is-disabled", friendly);
+    };
+    botBehaviour.addEventListener("change", updateBotHostilityControl);
+    updateBotHostilityControl();
     this.required<HTMLButtonElement>("#start-cheater").addEventListener("click", () => {
       const cheats: CheaterOptions = {
         prices: this.required<HTMLSelectElement>("#cheat-prices").value as CheaterOptions["prices"],
@@ -82,6 +107,17 @@ export class UI {
     this.inventoryPanel.addEventListener("pointerdown", (event) => {
       if (event.target === this.inventoryPanel) this.setInventoryOpen(false);
     });
+    window.addEventListener("keydown", (event) => {
+      if (event.code !== "ArrowUp" && event.code !== "ArrowDown") return;
+      const shopOpen = !this.shop.classList.contains("is-hidden");
+      const inventoryOpen = !this.inventoryPanel.classList.contains("is-hidden");
+      if (!shopOpen && !inventoryOpen) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const scrollTarget = shopOpen ? this.shop.querySelector<HTMLElement>(".shop-card")
+        : this.inventoryPanel.querySelector<HTMLElement>(".inventory-card");
+      scrollTarget?.scrollBy({ top: event.code === "ArrowDown" ? 90 : -90, behavior: "smooth" });
+    }, true);
 
     for (const element of document.querySelectorAll<HTMLElement>("[data-key]")) {
       const code = element.dataset.key;
@@ -244,6 +280,12 @@ export class UI {
     this.inventoryPanel.classList.toggle("is-hidden", !open);
   }
 
+  isOverlayOpen(): boolean {
+    return !this.shop.classList.contains("is-hidden")
+      || !this.inventoryPanel.classList.contains("is-hidden")
+      || !this.pause.classList.contains("is-hidden");
+  }
+
   updateHud(blades: number, elapsedSeconds: number, passiveRate = 0): void {
     this.setGrassAmount(this.required<HTMLElement>("#blade-count"), blades.toLocaleString(), "blade-icon");
     const minutes = Math.floor(elapsedSeconds / 60).toString().padStart(2, "0");
@@ -380,6 +422,35 @@ export class UI {
 
   setMultiplayerHud(enabled: boolean): void {
     this.required<HTMLElement>("#multiplayer-hud").classList.toggle("is-hidden", !enabled);
+    this.required<HTMLElement>("#player-compass").classList.toggle("is-hidden", !enabled);
+    if (!enabled) this.updateLeaderboard([], false);
+  }
+
+  updateCompass(yaw: number, players: Array<{ x: number; z: number; color: string }>, origin: { x: number; z: number }): void {
+    const dots = this.required<HTMLElement>("#compass-dots");
+    dots.replaceChildren();
+    const circumference = 360;
+    for (const tick of this.required<HTMLElement>("#player-compass").querySelectorAll<HTMLElement>(".compass-tick")) {
+      const bearing = Number(tick.dataset.bearing);
+      let relative = bearing - yaw * 180 / Math.PI;
+      relative = ((relative + 180) % circumference + circumference) % circumference - 180;
+      tick.style.left = `${50 + relative / 360 * 100}%`;
+      tick.style.opacity = Math.abs(relative) <= 135 ? "1" : "0";
+    }
+    for (const player of players) {
+      const dx = player.x - origin.x;
+      const dz = player.z - origin.z;
+      const angleToPlayer = Math.atan2(dx, -dz);
+      let relative = angleToPlayer - yaw;
+      while (relative > Math.PI) relative -= Math.PI * 2;
+      while (relative < -Math.PI) relative += Math.PI * 2;
+      if (Math.abs(relative) > Math.PI * 0.75) continue;
+      const dot = document.createElement("span");
+      dot.className = "compass-dot";
+      dot.style.left = `${50 + (relative / (Math.PI * 0.75)) * 50}%`;
+      dot.style.background = player.color;
+      dots.append(dot);
+    }
   }
 
   updateMultiplayerHud(health: number, players: number): void {
@@ -393,6 +464,30 @@ export class UI {
     fill.classList.toggle("is-warning", normalizedHealth <= 60 && normalizedHealth > 30);
     fill.classList.toggle("is-danger", normalizedHealth <= 30);
     this.required<HTMLElement>("#player-count").textContent = players.toString();
+  }
+
+  updateLeaderboard(entries: Array<{ name: string; blades: number; color?: string }>, enabled = true): void {
+    const leaderboard = this.required<HTMLElement>("#leaderboard");
+    leaderboard.classList.toggle("is-hidden", !enabled);
+    if (!enabled) {
+      leaderboard.replaceChildren();
+      return;
+    }
+    entries.sort((a, b) => b.blades - a.blades);
+    leaderboard.replaceChildren();
+    entries.slice(0, 5).forEach((entry, index) => {
+      const row = document.createElement("div");
+      row.className = "leaderboard-row";
+      const rank = document.createElement("span");
+      rank.textContent = `${index + 1}`;
+      const name = document.createElement("strong");
+      name.textContent = entry.name;
+      if (entry.color) name.style.color = entry.color;
+      const blades = document.createElement("span");
+      blades.textContent = Math.floor(entry.blades).toLocaleString();
+      row.append(rank, name, blades);
+      leaderboard.append(row);
+    });
   }
 
   setDayPhase(phase: "DAY" | "EVENING" | "NIGHT" | "CYCLE OFF"): void {
@@ -620,7 +715,19 @@ export class UI {
     this.required<HTMLElement>("#mode-menu").classList.add("is-hidden");
     this.required<HTMLElement>("#cheater-panel").classList.add("is-hidden");
     this.required<HTMLElement>("#multiplayer-panel").classList.remove("is-hidden");
+    this.showMultiplayerTab("true");
     this.setMultiplayerStatus("");
+  }
+
+  private showMultiplayerTab(tab: "true" | "bot"): void {
+    const trueTab = this.required<HTMLButtonElement>("#true-multiplayer-tab");
+    const botTab = this.required<HTMLButtonElement>("#bot-multiplayer-tab");
+    trueTab.classList.toggle("is-active", tab === "true");
+    botTab.classList.toggle("is-active", tab === "bot");
+    trueTab.setAttribute("aria-selected", String(tab === "true"));
+    botTab.setAttribute("aria-selected", String(tab === "bot"));
+    this.required<HTMLElement>("#true-multiplayer-options").classList.toggle("is-hidden", tab !== "true");
+    this.required<HTMLElement>("#bot-multiplayer-options").classList.toggle("is-hidden", tab !== "bot");
   }
 
   private async createRoom(callbacks: GameCallbacks): Promise<void> {

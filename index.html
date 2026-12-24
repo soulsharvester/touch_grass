@@ -18,7 +18,7 @@
             <p>Choose your way outside.</p>
             <button id="new-game" class="button button-primary">Solo <span>↗</span></button>
             <button id="cheater-mode" class="button mode-button">Cheater mode</button>
-            <button id="multiplayer-mode" class="button mode-button">Multiplayer</button>
+            <button id="multiplayer-mode" class="button mode-button">Multiplayer <span class="experimental-label">Experimental</span></button>
           </div>
           <section id="cheater-panel" class="menu-panel is-hidden" aria-label="Cheater mode settings">
             <div class="mode-settings-grid">
@@ -31,6 +31,11 @@
             <button class="text-button back-to-modes">Back</button>
           </section>
           <section id="multiplayer-panel" class="menu-panel is-hidden" aria-label="Multiplayer room">
+            <div class="mode-tabs" role="tablist" aria-label="Multiplayer type">
+              <button id="true-multiplayer-tab" class="mode-tab is-active" type="button" role="tab" aria-selected="true">True multiplayer</button>
+              <button id="bot-multiplayer-tab" class="mode-tab" type="button" role="tab" aria-selected="false">Bots</button>
+            </div>
+            <div id="true-multiplayer-options">
             <label>Name <input id="multiplayer-name" maxlength="18" autocomplete="nickname" placeholder="Grass Player" /></label>
             <label class="share-choice"><input id="shared-grass" type="checkbox" /> Share grass with everyone</label>
             <p class="settings-caption">Room settings apply to everyone:</p>
@@ -44,6 +49,24 @@
             <div class="join-room"><input id="room-code-input" maxlength="10" autocomplete="off" placeholder="8-character host code" aria-label="Host code" /><button id="join-room" class="button mode-button">Join room</button></div>
             <button class="text-button back-to-modes">Back</button>
             <p id="multiplayer-status" role="status"></p>
+            </div>
+            <div id="bot-multiplayer-options" class="is-hidden">
+              <label>Name <input id="bot-player-name" maxlength="18" autocomplete="nickname" placeholder="Grass Player" /></label>
+              <div class="mode-settings-grid">
+                <label>Bots <select id="bot-count"><option>1</option><option selected>2</option><option>3</option><option>4</option></select></label>
+                <label>Behaviour <select id="bot-behaviour"><option value="friendly">Friendly</option><option value="hostile" selected>Hostile</option></select></label>
+                <label id="bot-hostility-label">Hostility <select id="bot-hostility"><option value="easy">Easy</option><option value="medium" selected>Medium</option><option value="hard">Hard</option></select></label>
+                <label>Intelligence <select id="bot-intelligence"><option value="basic">Basic</option><option value="smart" selected>Smart</option><option value="expert">Expert</option></select></label>
+                <label>Grass <select id="bot-share-grass"><option value="shared">Shared</option><option value="individual" selected>Individual</option></select></label>
+              </div>
+              <p class="settings-caption">Cheater settings</p>
+              <div class="mode-settings-grid">
+                <label>Prices <select id="bot-prices"><option value="cheap">Cheap</option><option value="normal" selected>Normal</option><option value="high">High</option></select></label>
+                <label>Terrain <select id="bot-terrain"><option value="flat">Flat</option><option value="normal" selected>Normal</option><option value="amplified">Amplified</option></select></label>
+              </div>
+              <button id="start-bot-mode" class="button button-primary">Start bot game</button>
+              <button class="text-button back-to-modes">Back</button>
+            </div>
           </section>
         </div>
       </section>
@@ -62,6 +85,7 @@
       </section>
 
       <section id="loading-screen" class="screen loading-screen is-hidden">
+        <div class="loading-character" aria-hidden="true"></div>
         <p>GROWING YOUR PATCH</p>
         <div class="loading-line"><span></span></div>
       </section>
@@ -79,8 +103,14 @@
           </div>
         </header>
 
+        <div id="player-compass" class="player-compass is-hidden" aria-label="Player compass">
+          <span class="compass-tick" data-bearing="0">N</span><span class="compass-tick" data-bearing="45">NE</span><span class="compass-tick" data-bearing="90">E</span><span class="compass-tick" data-bearing="135">SE</span><span class="compass-tick" data-bearing="180">S</span><span class="compass-tick" data-bearing="225">SW</span><span class="compass-tick" data-bearing="270">W</span><span class="compass-tick" data-bearing="315">NW</span>
+          <div id="compass-dots" class="compass-dots"></div>
+        </div>
+
         <div class="world-label"><span class="live-dot"></span> <span id="biome-name">THE OPEN FIELD</span> <span id="vehicle-badge" class="vehicle-badge is-hidden">ROAD TRIP</span><button id="multiplayer-room" class="vehicle-badge room-code-copy is-hidden" type="button" title="Click to copy room code">ROOM</button><span id="day-phase" class="vehicle-badge">DAY</span></div>
         <div id="multiplayer-hud" class="multiplayer-hud is-hidden"><div class="health-display"><span>HP</span><div class="health-bar" role="progressbar" aria-label="Player health" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><span id="health-bar-fill"></span></div><strong id="player-health">100</strong></div><span>PLAYERS <strong id="player-count">1</strong></span></div>
+        <div id="leaderboard" class="leaderboard is-hidden" aria-label="Player leaderboard"></div>
         <div id="farm-rate" class="farm-rate is-hidden" aria-live="polite"></div>
         <div id="first-person-hud" class="first-person-hud is-hidden" aria-hidden="true">
           <div class="crosshair"><span></span><i></i></div>

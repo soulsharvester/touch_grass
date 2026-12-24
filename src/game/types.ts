@@ -2,7 +2,8 @@ export type ToolId = "gloves" | "shears" | "car" | "blaster" | "rocket" | "gunne
 export type WeaponKind = "bullet" | "rocket" | "shuriken" | "arrow" | "roller";
 export type VehicleId = "car" | "gunner" | "tank" | "bus" | "mower" | "plower" | "harvester";
 export type FieldBiome = "open" | "savannah" | "pond" | "forest" | "ice" | "volcanic";
-export type GameMode = "solo" | "multiplayer" | "cheater";
+export type GameMode = "solo" | "multiplayer" | "bot" | "cheater";
+export type BotIntelligence = "basic" | "smart" | "expert";
 export type CheaterOptions = {
   prices: "cheap" | "normal" | "high";
   terrain: "flat" | "normal" | "amplified";
@@ -44,6 +45,7 @@ export interface ShopItem {
 
 export interface GameCallbacks {
   start: (mode?: GameMode, cheats?: CheaterOptions) => void;
+  startBots: (count: number, behaviour: "friendly" | "hostile", hostility: "easy" | "medium" | "hard", intelligence: BotIntelligence, sharedGrass: boolean, options: CheaterOptions) => void;
   createRoom: (name: string, sharedGrass: boolean, options: CheaterOptions) => Promise<string>;
   joinRoom: (name: string, roomCode: string) => Promise<void>;
   pause: () => void;
