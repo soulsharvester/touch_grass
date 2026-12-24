@@ -39,7 +39,7 @@ Multiplayer uses Trystero's free public discovery relays to find peers and direc
 
 Because there is no authoritative game server, multiplayer state is peer-hosted and is not cheat-proof.
 
-See [MULTIPLAYER.md](./MULTIPLAYER.md) for the network flow, synchronized state, cost constraints, and known limitations.
+See [BOTS.md](./BOTS.md) for bot setup, AI, combat, and multiplayer replication. See [MULTIPLAYER.md](./MULTIPLAYER.md) for the networking libraries, message flow, synchronized state, cost constraints, and limitations.
 
 ## Publish with GitHub Pages
 

@@ -1,6 +1,6 @@
 import { normalizeRoomCode, sanitizePlayerName } from "./MultiplayerSession.js";
 import { createUpgradeLevel } from "./types.js";
-import type { BotIntelligence, CheaterOptions, GameCallbacks, ShopItem, ToolId, UpgradeLevel, VehicleId } from "./types.js";
+import type { BotIntelligence, BotRoomSettings, CheaterOptions, GameCallbacks, ShopItem, ToolId, UpgradeLevel, VehicleId } from "./types.js";
 
 function isToolId(value: string): value is ToolId {
   return value === "gloves" || value === "shears" || value === "car" || value === "blaster"
@@ -42,7 +42,8 @@ export class UI {
         grass: "normal",
         dayCycle: "normal",
       };
-      callbacks.startBots(count, behaviour, hostility, intelligence, sharedGrass, options);
+      callbacks.startBots(count, behaviour, hostility, intelligence, sharedGrass, options,
+        this.required<HTMLInputElement>("#bot-drop-items").checked);
     });
     const botBehaviour = this.required<HTMLSelectElement>("#bot-behaviour");
     const botHostility = this.required<HTMLSelectElement>("#bot-hostility");
@@ -466,16 +467,20 @@ export class UI {
     this.required<HTMLElement>("#player-count").textContent = players.toString();
   }
 
-  updateLeaderboard(entries: Array<{ name: string; blades: number; color?: string }>, enabled = true): void {
+  updateLeaderboard(entries: Array<{ name: string; blades: number; kills: number; deaths: number; color?: string }>, enabled = true): void {
     const leaderboard = this.required<HTMLElement>("#leaderboard");
     leaderboard.classList.toggle("is-hidden", !enabled);
     if (!enabled) {
       leaderboard.replaceChildren();
       return;
     }
-    entries.sort((a, b) => b.blades - a.blades);
+    entries.sort((a, b) => b.blades - a.blades || b.kills - a.kills);
     leaderboard.replaceChildren();
-    entries.slice(0, 5).forEach((entry, index) => {
+    const heading = document.createElement("div");
+    heading.className = "leaderboard-heading";
+    heading.innerHTML = "<span>#</span><span>PLAYER</span><span>GRASS</span><span>K</span><span>D</span>";
+    leaderboard.append(heading);
+    entries.forEach((entry, index) => {
       const row = document.createElement("div");
       row.className = "leaderboard-row";
       const rank = document.createElement("span");
@@ -485,7 +490,11 @@ export class UI {
       if (entry.color) name.style.color = entry.color;
       const blades = document.createElement("span");
       blades.textContent = Math.floor(entry.blades).toLocaleString();
-      row.append(rank, name, blades);
+      const kills = document.createElement("span");
+      kills.textContent = Math.floor(entry.kills).toLocaleString();
+      const deaths = document.createElement("span");
+      deaths.textContent = Math.floor(entry.deaths).toLocaleString();
+      row.append(rank, name, blades, kills, deaths);
       leaderboard.append(row);
     });
   }
@@ -709,6 +718,7 @@ export class UI {
     this.required<HTMLElement>("#mode-menu").classList.add("is-hidden");
     this.required<HTMLElement>("#multiplayer-panel").classList.add("is-hidden");
     this.required<HTMLElement>("#cheater-panel").classList.remove("is-hidden");
+    this.resetMenuScroll("#cheater-panel");
   }
 
   private showMultiplayerOptions(): void {
@@ -717,6 +727,15 @@ export class UI {
     this.required<HTMLElement>("#multiplayer-panel").classList.remove("is-hidden");
     this.showMultiplayerTab("true");
     this.setMultiplayerStatus("");
+    this.resetMenuScroll("#multiplayer-panel");
+  }
+
+  private resetMenuScroll(panelSelector: string): void {
+    window.requestAnimationFrame(() => {
+      this.menu.scrollTop = 0;
+      this.menu.querySelector<HTMLElement>(".menu-card")?.scrollTo({ top: 0 });
+      this.required<HTMLElement>(panelSelector).scrollTop = 0;
+    });
   }
 
   private showMultiplayerTab(tab: "true" | "bot"): void {
@@ -748,7 +767,14 @@ export class UI {
         grass: this.required<HTMLSelectElement>("#room-grass").value as CheaterOptions["grass"],
         dayCycle: this.required<HTMLSelectElement>("#room-day-cycle").value as CheaterOptions["dayCycle"],
       };
-      const code = await callbacks.createRoom(name, this.required<HTMLInputElement>("#shared-grass").checked, options);
+      const botSettings: BotRoomSettings = {
+        count: Number(this.required<HTMLSelectElement>("#room-bot-count").value),
+        behaviour: this.required<HTMLSelectElement>("#room-bot-behaviour").value as BotRoomSettings["behaviour"],
+        hostility: this.required<HTMLSelectElement>("#room-bot-hostility").value as BotRoomSettings["hostility"],
+        intelligence: this.required<HTMLSelectElement>("#room-bot-intelligence").value as BotIntelligence,
+        loseItemsOnDeath: this.required<HTMLInputElement>("#room-drop-items").checked,
+      };
+      const code = await callbacks.createRoom(name, this.required<HTMLInputElement>("#shared-grass").checked, options, botSettings);
       this.setRoomCode(code);
       this.setMultiplayerStatus(`Share this code: ${code}`);
     } catch (error) {

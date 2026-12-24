@@ -1,5 +1,5 @@
 import { joinRoom, type MessageAction, type Room } from "trystero";
-import type { CheaterOptions, FieldBiome, ToolId, VehicleId, WeaponKind } from "./types.js";
+import type { BotRoomSettings, CheaterOptions, FieldBiome, ToolId, VehicleId, WeaponKind } from "./types.js";
 
 export interface NetworkPlayer {
   name: string;
@@ -13,17 +13,22 @@ export interface NetworkPlayer {
   vehicle: VehicleId | null;
   driving: boolean;
   speed: number;
+  kills: number;
+  deaths: number;
 }
 
 export type MultiplayerEvent =
   | { type: "hello"; name: string; host: boolean; sharedGrass: boolean; settings: CheaterOptions }
   | { type: "player"; state: NetworkPlayer }
-  | { type: "config"; sharedGrass: boolean; settings: CheaterOptions }
+  | { type: "config"; sharedGrass: boolean; settings: CheaterOptions; botSettings: BotRoomSettings }
+  | { type: "botState"; id: string; state: NetworkPlayer }
+  | { type: "botAttack"; id: string; kind: WeaponKind; origin: [number, number, number]; target: [number, number, number] }
+  | { type: "botHit"; target: string; botId: string; damage: number }
   | { type: "snapshot"; target: string; sharedGrass: boolean; settings: CheaterOptions; blades: number; elapsed: number; rank: number }
   | { type: "clock"; elapsed: number }
   | { type: "harvest"; x: number; z: number; endX?: number; endZ?: number; radius: number; force: number; amount: number }
   | { type: "currency"; amount: number }
-  | { type: "melee"; kind: "gloves" | "saw"; origin: [number, number, number]; target: [number, number, number] }
+  | { type: "melee"; kind: "fist" | "gloves" | "saw"; origin: [number, number, number]; target: [number, number, number] }
   | { type: "attack"; kind: WeaponKind; origin: [number, number, number]; target: [number, number, number] }
   | { type: "vehicleHit"; target: string; vehicle: VehicleId }
   | { type: "knockout"; victim: string; killer: string; victimName: string; stolenGrass: number }
@@ -83,15 +88,26 @@ function isNetworkPlayer(value: unknown): value is NetworkPlayer {
     && isCoordinate(value.x) && isCoordinate(value.z)
     && typeof value.yaw === "number" && Number.isFinite(value.yaw)
     && typeof value.hp === "number" && Number.isFinite(value.hp) && value.hp >= 0 && value.hp <= 100
-    && typeof value.blades === "number" && Number.isFinite(value.blades) && value.blades >= 0 && value.blades <= 1_000_000_000_000
+    && typeof value.blades === "number" && Number.isInteger(value.blades) && value.blades >= 0 && value.blades <= 1_000_000_000_000
     && validTool && typeof value.growth === "number" && Number.isFinite(value.growth) && value.growth >= 0 && value.growth <= 10_000
     && validVehicle && typeof value.driving === "boolean"
     && typeof value.speed === "number" && Number.isFinite(value.speed) && value.speed >= 0 && value.speed <= 100
+    && typeof value.kills === "number" && Number.isInteger(value.kills) && value.kills >= 0 && value.kills <= 1_000_000
+    && typeof value.deaths === "number" && Number.isInteger(value.deaths) && value.deaths >= 0 && value.deaths <= 1_000_000
     && (!value.driving || value.vehicle !== null && value.equipped === value.vehicle);
 }
 
 function isPosition(value: unknown): value is [number, number, number] {
   return Array.isArray(value) && value.length === 3 && value.every(isCoordinate);
+}
+
+function isBotRoomSettings(value: unknown): value is BotRoomSettings {
+  if (!isRecord(value)) return false;
+  return typeof value.count === "number" && Number.isInteger(value.count) && value.count >= 0 && value.count <= 4
+    && (value.behaviour === "friendly" || value.behaviour === "hostile")
+    && (value.hostility === "easy" || value.hostility === "medium" || value.hostility === "hard")
+    && (value.intelligence === "basic" || value.intelligence === "smart" || value.intelligence === "expert")
+    && typeof value.loseItemsOnDeath === "boolean";
 }
 
 export function isMultiplayerEvent(value: unknown): value is MultiplayerEvent {
@@ -103,12 +119,25 @@ export function isMultiplayerEvent(value: unknown): value is MultiplayerEvent {
     case "player":
       return isNetworkPlayer(value.state);
     case "config":
-      return typeof value.sharedGrass === "boolean" && isCheaterOptions(value.settings);
+      return typeof value.sharedGrass === "boolean" && isCheaterOptions(value.settings)
+        && isBotRoomSettings(value.botSettings);
+    case "botState":
+      return typeof value.id === "string" && /^[a-zA-Z0-9_-]{1,32}$/.test(value.id)
+        && isNetworkPlayer(value.state);
+    case "botAttack":
+      return typeof value.id === "string" && /^[a-zA-Z0-9_-]{1,32}$/.test(value.id)
+        && (value.kind === "bullet" || value.kind === "rocket" || value.kind === "shuriken"
+          || value.kind === "arrow" || value.kind === "roller")
+        && isPosition(value.origin) && isPosition(value.target);
+    case "botHit":
+      return typeof value.target === "string" && value.target.length <= 128
+        && typeof value.botId === "string" && /^[a-zA-Z0-9_-]{1,32}$/.test(value.botId)
+        && typeof value.damage === "number" && Number.isFinite(value.damage) && value.damage > 0 && value.damage <= 50;
     case "snapshot":
       return typeof value.target === "string" && value.target.length <= 128
         && typeof value.sharedGrass === "boolean"
         && isCheaterOptions(value.settings)
-        && typeof value.blades === "number" && Number.isFinite(value.blades) && value.blades >= 0 && value.blades <= 1_000_000_000_000
+        && typeof value.blades === "number" && Number.isInteger(value.blades) && value.blades >= 0 && value.blades <= 1_000_000_000_000
         && typeof value.elapsed === "number" && Number.isFinite(value.elapsed) && value.elapsed >= 0 && value.elapsed <= 1_000_000_000
         && typeof value.rank === "number" && Number.isInteger(value.rank) && value.rank >= 0 && value.rank <= 4;
     case "clock":
@@ -118,14 +147,14 @@ export function isMultiplayerEvent(value: unknown): value is MultiplayerEvent {
       return isCoordinate(value.x) && isCoordinate(value.z)
         && typeof value.radius === "number" && Number.isFinite(value.radius) && value.radius > 0 && value.radius <= 30
         && typeof value.force === "number" && Number.isFinite(value.force) && value.force > 0 && value.force <= 100
-        && typeof value.amount === "number" && Number.isFinite(value.amount) && value.amount > 0 && value.amount <= 100_000
+        && typeof value.amount === "number" && Number.isInteger(value.amount) && value.amount > 0 && value.amount <= 100_000
         && (!hasEnd || (isCoordinate(value.endX) && isCoordinate(value.endZ)));
     }
     case "currency":
-      return typeof value.amount === "number" && Number.isFinite(value.amount)
+      return typeof value.amount === "number" && Number.isInteger(value.amount)
         && value.amount !== 0 && Math.abs(value.amount) <= 100_000;
     case "melee":
-      return (value.kind === "gloves" || value.kind === "saw")
+      return (value.kind === "fist" || value.kind === "gloves" || value.kind === "saw")
         && isPosition(value.origin) && isPosition(value.target)
         && (value.origin[0] - value.target[0]) ** 2
           + (value.origin[1] - value.target[1]) ** 2
@@ -143,8 +172,8 @@ export function isMultiplayerEvent(value: unknown): value is MultiplayerEvent {
       return typeof value.victim === "string" && value.victim.length <= 128
         && typeof value.killer === "string" && value.killer.length <= 128
         && typeof value.victimName === "string" && value.victimName.length <= 64
-        && typeof value.stolenGrass === "number" && Number.isFinite(value.stolenGrass)
-        && value.stolenGrass >= 0 && value.stolenGrass <= 1_000_000;
+        && typeof value.stolenGrass === "number" && Number.isInteger(value.stolenGrass)
+        && value.stolenGrass >= 0 && value.stolenGrass <= 1_000_000_000_000;
     case "milestone":
       return typeof value.name === "string" && value.name.length <= 64
         && typeof value.rank === "number" && Number.isInteger(value.rank) && value.rank >= 0 && value.rank <= 4;

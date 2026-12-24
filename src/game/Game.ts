@@ -9,7 +9,7 @@ import { ProjectileSystem } from "./ProjectileSystem.js";
 import { ShopIconGallery } from "./ShopIconGallery.js";
 import { UI } from "./UI.js";
 import { createUpgradeLevel } from "./types.js";
-import type { BotIntelligence, CheaterOptions, FieldBiome, GameCallbacks, GameMode, ShopItem, ToolId, VehicleId, WeaponKind, UpgradeLevel } from "./types.js";
+import type { BotIntelligence, BotRoomSettings, CheaterOptions, FieldBiome, GameCallbacks, GameMode, ShopItem, ToolId, VehicleId, WeaponKind, UpgradeLevel } from "./types.js";
 import { BOT_NAMES } from "./botNames.js";
 
 const SHOP_CATALOG = ([
@@ -56,6 +56,15 @@ interface RemotePlayerView {
   state: NetworkPlayer;
 }
 
+interface BotCombatTarget {
+  id: string;
+  position: THREE.Vector3;
+  velocity: THREE.Vector3;
+  local: boolean;
+  bot?: BotPlayer;
+  remote?: RemotePlayerView;
+}
+
 interface BotPlayer {
   id: string;
   name: string;
@@ -93,6 +102,9 @@ interface BotPlayer {
   inventoryCycleIndex: number;
   cycledTool: ToolId | null;
   exchangeLimit: number;
+  kills: number;
+  deaths: number;
+  combatTargetId: string | null;
 }
 
 export class Game {
@@ -147,6 +159,13 @@ export class Game {
   private readonly milestonePlayers = new Set<string>();
   private readonly bots = new Map<string, BotPlayer>();
   private botSharedGrass = false;
+  private botLoseItemsOnDeath = false;
+  private multiplayerBotSettings: BotRoomSettings = {
+    count: 0, behaviour: "friendly", hostility: "medium", intelligence: "smart", loseItemsOnDeath: false,
+  };
+  private kills = 0;
+  private deaths = 0;
+  private leaderboardElapsed = 0;
   private shurikenChargeElapsed = -1;
   private loadingJumpElapsed = 0;
 
@@ -193,9 +212,9 @@ export class Game {
 
     const callbacks: GameCallbacks = {
       start: (mode, cheats) => this.start(mode, cheats),
-      startBots: (count, behaviour, hostility, intelligence, sharedGrass, options) =>
-        this.startBots(count, behaviour, hostility, intelligence, sharedGrass, options),
-      createRoom: (name, sharedGrass, options) => this.createMultiplayerRoom(name, sharedGrass, options),
+      startBots: (count, behaviour, hostility, intelligence, sharedGrass, options, loseItemsOnDeath) =>
+        this.startBots(count, behaviour, hostility, intelligence, sharedGrass, options, loseItemsOnDeath),
+      createRoom: (name, sharedGrass, options, botSettings) => this.createMultiplayerRoom(name, sharedGrass, options, botSettings),
       joinRoom: (name, code) => this.joinMultiplayerRoom(name, code),
       pause: () => this.pause(),
       resume: () => this.resume(),
@@ -294,6 +313,7 @@ export class Game {
       this.state = "playing";
       this.ui.showGame();
       this.ui.setMultiplayerHud(true);
+      this.ui.setToolAvailable(this.toolActionLabel());
       this.ui.setRoomCode(this.multiplayer?.roomCode ?? "");
       this.ui.updateMultiplayerHud(this.multiplayerHealth, this.remotePlayers.size + 1);
       this.applyPendingRoomSnapshot();
@@ -337,6 +357,8 @@ export class Game {
     this.shurikenChargeElapsed = -1;
     this.rollerCooldown = 0;
     this.multiplayerHealth = 100;
+    this.kills = 0;
+    this.deaths = 0;
     this.networkUpdateElapsed = 0;
     this.worldClockElapsed = 0;
     this.milestoneSent = false;
@@ -370,10 +392,13 @@ export class Game {
     intelligence: BotIntelligence,
     sharedGrass: boolean,
     options: CheaterOptions,
+    loseItemsOnDeath: boolean,
   ): void {
     this.multiplayerName = sanitizePlayerName(document.querySelector<HTMLInputElement>("#bot-player-name")?.value ?? "") || "Grass Player";
     this.gameMode = "bot";
     this.botSharedGrass = sharedGrass;
+    this.botLoseItemsOnDeath = loseItemsOnDeath;
+    this.multiplayerBotSettings = { count, behaviour, hostility, intelligence, loseItemsOnDeath };
     this.cheats = options;
     this.field.configure(options.terrain, "normal");
     this.resetSession();
@@ -385,6 +410,16 @@ export class Game {
     this.ui.updateMultiplayerHud(this.multiplayerHealth, count + 1);
     this.player.setNameplate(this.multiplayerName, "#c7ed8a");
 
+    this.spawnBots(count, behaviour, hostility, intelligence, sharedGrass);
+  }
+
+  private spawnBots(
+    count: number,
+    behaviour: "friendly" | "hostile",
+    hostility: "easy" | "medium" | "hard",
+    intelligence: BotIntelligence,
+    sharedGrass: boolean,
+  ): void {
     for (let index = 0; index < count; index += 1) {
       const angle = (index / Math.max(1, count)) * Math.PI * 2;
       const distance = 8 + index * 3;
@@ -409,7 +444,7 @@ export class Game {
         passiveIncome: 0,
         incomeElapsed: 0,
         growth: 0,
-        ownedItems: new Set<ToolId>(["gloves"]),
+        ownedItems: new Set<ToolId>(),
         upgrades: new Map<ToolId, UpgradeLevel>(),
         thinkElapsed: Math.random(),
         stuckElapsed: 0,
@@ -431,6 +466,9 @@ export class Game {
         inventoryCycleIndex: 0,
         cycledTool: null,
         exchangeLimit: 1,
+        kills: 0,
+        deaths: 0,
+        combatTargetId: null,
       };
       bot.player.setTool(null);
       bot.player.setHealthDisplay(bot.health);
@@ -438,11 +476,19 @@ export class Game {
     }
   }
 
-  private async createMultiplayerRoom(name: string, sharedGrass: boolean, options: CheaterOptions): Promise<string> {
+  private async createMultiplayerRoom(
+    name: string,
+    sharedGrass: boolean,
+    options: CheaterOptions,
+    botSettings: BotRoomSettings,
+  ): Promise<string> {
     this.multiplayerName = sanitizePlayerName(name);
     if (!this.multiplayerName) throw new Error("Choose a player name first.");
     this.pendingRoomSnapshot = null;
     this.multiplayerSharedGrass = sharedGrass;
+    this.multiplayerBotSettings = { ...botSettings };
+    this.botSharedGrass = sharedGrass;
+    this.botLoseItemsOnDeath = botSettings.loseItemsOnDeath;
     this.cheats = options;
     this.field.configure(options.terrain, options.grass);
     const session = this.createMultiplayerSession();
@@ -450,6 +496,7 @@ export class Game {
     try {
       const code = await session.create(sharedGrass);
       this.start("multiplayer");
+      this.spawnBots(botSettings.count, botSettings.behaviour, botSettings.hostility, botSettings.intelligence, sharedGrass);
       this.ui.setRoomCode(code);
       this.ui.announce(`Room ${code} is ready. Share the code with your friends.`);
       return code;
@@ -484,7 +531,12 @@ export class Game {
       onPeerJoin: (userId) => {
         this.sendNetworkProfile();
         if (this.multiplayer?.isHost) {
-          this.multiplayer.send({ type: "config", sharedGrass: this.multiplayerSharedGrass, settings: this.cheats });
+          this.multiplayer.send({
+            type: "config",
+            sharedGrass: this.multiplayerSharedGrass,
+            settings: this.cheats,
+            botSettings: this.multiplayerBotSettings,
+          });
         }
         this.ui.announce("A player joined your room.");
         void userId;
@@ -524,6 +576,8 @@ export class Game {
       vehicle: this.player.vehicleKind,
       driving: this.player.isDriving,
       speed: this.player.speed,
+      kills: this.kills,
+      deaths: this.deaths,
     };
   }
 
@@ -544,10 +598,15 @@ export class Game {
         hp: remote?.state.hp ?? 100, blades: remote?.state.blades ?? 0,
         equipped: remote?.state.equipped ?? null, growth: remote?.state.growth ?? 0,
         vehicle: remote?.state.vehicle ?? null, driving: remote?.state.driving ?? false,
-        speed: remote?.state.speed ?? 0,
+        speed: remote?.state.speed ?? 0, kills: remote?.state.kills ?? 0, deaths: remote?.state.deaths ?? 0,
       });
       if (this.multiplayer?.isHost) {
-        this.multiplayer.send({ type: "config", sharedGrass: this.multiplayerSharedGrass, settings: this.cheats });
+        this.multiplayer.send({
+          type: "config",
+          sharedGrass: this.multiplayerSharedGrass,
+          settings: this.cheats,
+          botSettings: this.multiplayerBotSettings,
+        });
         this.multiplayer.send({
           type: "snapshot",
           target: userId,
@@ -563,6 +622,9 @@ export class Game {
     if (event.type === "config") {
       if (this.multiplayer && !this.multiplayer.isHost && userId === this.networkHostId) {
         this.multiplayerSharedGrass = event.sharedGrass;
+        this.multiplayerBotSettings = { ...event.botSettings };
+        this.botSharedGrass = event.sharedGrass;
+        this.botLoseItemsOnDeath = event.botSettings.loseItemsOnDeath;
         this.applyRoomOptions(event.settings);
       }
       return;
@@ -584,6 +646,30 @@ export class Game {
     if (event.type === "player") {
       if (!this.isValidNetworkPlayer(event.state)) return;
       this.ensureRemotePlayer(userId, event.state);
+      return;
+    }
+    if (event.type === "botState") {
+      if (!this.multiplayer?.isHost && userId === this.networkHostId && this.isValidNetworkPlayer(event.state)) {
+        this.ensureRemotePlayer(`bot:${event.id}`, event.state);
+        this.remotePlayers.get(`bot:${event.id}`)?.player.setVisible(event.state.hp > 0);
+      }
+      return;
+    }
+    if (event.type === "botAttack") {
+      if (!this.multiplayer?.isHost && userId === this.networkHostId) {
+        this.projectiles.fire(
+          new THREE.Vector3(...event.origin),
+          new THREE.Vector3(...event.target),
+          event.kind,
+          () => undefined,
+        );
+      }
+      return;
+    }
+    if (event.type === "botHit") {
+      if (event.target === this.multiplayer?.userId && !this.multiplayer?.isHost) {
+        this.damageMultiplayerPlayer(`bot:${event.botId}`, event.damage);
+      }
       return;
     }
     if (event.type === "harvest") {
@@ -630,18 +716,36 @@ export class Game {
     }
     if (event.type === "melee") {
       const attacker = this.remotePlayers.get(userId);
-      const requiredTool = event.kind;
-      if (!attacker || attacker.state.equipped !== requiredTool) return;
+      if (!attacker) return;
+      if (event.kind === "fist" ? attacker.state.equipped !== null : attacker.state.equipped !== event.kind) return;
       if (event.kind === "gloves") attacker.player.punch();
       const hitPosition = new THREE.Vector2(event.target[0], event.target[2]);
       const localPosition = new THREE.Vector2(this.player.position.x, this.player.position.z);
       const reach = event.kind === "saw" ? 2 : 1.4;
       if (this.state === "playing" && localPosition.distanceTo(hitPosition) <= reach) {
-        this.damageMultiplayerPlayer(userId, event.kind === "saw" ? 35 : 25);
+        this.damageMultiplayerPlayer(userId, event.kind === "fist" ? 10 : event.kind === "gloves" ? 20 : 12);
+      }
+      if (this.multiplayer?.isHost) {
+        const hit = new THREE.Vector3(event.target[0], 0, event.target[2]);
+        const damage = event.kind === "fist" ? 10 : event.kind === "gloves" ? 20 : 12;
+        if (event.kind === "saw") this.damageBotsAlongSegment(
+          new THREE.Vector3(event.origin[0], 0, event.origin[2]), hit, 0.85, damage, userId,
+        );
+        else this.damageBotsNear(hit, 1, damage, userId);
       }
       return;
     }
     if (event.type === "vehicleHit") {
+      if (this.multiplayer?.isHost && event.target.startsWith("bot:")) {
+        const bot = this.bots.get(event.target.slice(4));
+        const attacker = this.remotePlayers.get(userId);
+        if (!bot || bot.respawnElapsed > 0 || !attacker || !attacker.state.driving
+          || attacker.state.vehicle !== event.vehicle || attacker.state.speed < 1.5) return;
+        if (new THREE.Vector3(attacker.state.x, 0, attacker.state.z).distanceTo(bot.player.position) <= 5) {
+          this.damageBot(bot, this.vehicleImpactDamage(event.vehicle), userId);
+        }
+        return;
+      }
       if (event.target !== this.multiplayer?.userId) return;
       const attacker = this.remotePlayers.get(userId);
       if (!attacker || !attacker.state.driving || attacker.state.vehicle !== event.vehicle || attacker.state.speed < 1.5) return;
@@ -652,10 +756,24 @@ export class Game {
       return;
     }
     if (event.type === "knockout") {
-      if (event.killer === this.multiplayer?.userId && !this.multiplayerSharedGrass) {
-        this.addGrass(Math.max(0, Math.min(event.stolenGrass, 1_000_000)), false);
+      if (event.killer === this.multiplayer?.userId) {
+        this.kills += 1;
+        if (!this.multiplayerSharedGrass) this.addGrass(event.stolenGrass, false);
       }
-      if (event.victim === this.multiplayer?.userId) this.respawnMultiplayer(event.killer);
+      const killer = this.remotePlayers.get(event.killer);
+      if (killer) killer.state.kills += 1;
+      const victim = this.remotePlayers.get(event.victim);
+      if (victim) victim.state.deaths += 1;
+      const botKiller = this.bots.get(event.killer.replace(/^bot:/, ""));
+      if (botKiller && event.killer.startsWith("bot:")) {
+        botKiller.kills += 1;
+        if (!this.botSharedGrass) botKiller.blades = Math.floor(botKiller.blades + event.stolenGrass);
+      }
+      if (event.victim === this.multiplayer?.userId) {
+        this.deaths += 1;
+        if (this.botLoseItemsOnDeath) this.clearPlayerLoadout();
+        this.respawnMultiplayer(event.killer);
+      }
       return;
     }
     if (event.type === "milestone") {
@@ -704,7 +822,9 @@ export class Game {
     return typeof state.name === "string" && Number.isFinite(state.x) && Number.isFinite(state.z)
       && Number.isFinite(state.yaw) && Number.isFinite(state.hp) && Number.isFinite(state.blades)
       && Math.abs(state.x) <= 100_000 && Math.abs(state.z) <= 100_000
-      && state.hp >= 0 && state.hp <= 100 && state.blades >= 0 && state.blades <= 1_000_000_000_000
+      && state.hp >= 0 && state.hp <= 100 && Number.isInteger(state.blades) && state.blades >= 0 && state.blades <= 1_000_000_000_000
+      && Number.isInteger(state.kills) && state.kills >= 0
+      && Number.isInteger(state.deaths) && state.deaths >= 0
       && Number.isFinite(state.speed) && state.speed >= 0 && state.speed <= 100
       && state.growth >= 0 && state.growth <= 10_000
       && (state.equipped === null || [
@@ -734,6 +854,7 @@ export class Game {
     if (remote.state.equipped !== state.equipped) remote.player.setTool(state.equipped);
     if (remote.state.growth !== state.growth) remote.player.setGrowth(state.growth);
     if (remote.state.driving !== state.driving && remote.player.vehicleKind) remote.player.toggleDriving();
+    remote.player.setHealthDisplay(state.hp);
     remote.state = { ...state, name: sanitizePlayerName(state.name) };
   }
 
@@ -765,16 +886,23 @@ export class Game {
       const radius = event.kind === "rocket" ? 7.5 : event.kind === "shuriken" ? 1.7 : event.kind === "roller" ? 1.8 : 1.2;
       if (event.kind === "roller") this.field.harvestAlongSegment(origin, impact, radius, 2.8);
       else this.field.harvestNear(impact, radius, 2.5);
+      if (this.multiplayer?.isHost) {
+        const damage = event.kind === "rocket" ? 50 : event.kind === "arrow" ? 16
+          : event.kind === "shuriken" ? 13 : event.kind === "roller" ? 12 : 12;
+        if (event.kind === "rocket") this.damageBotsNear(impact, radius, damage, attackerId);
+        else this.damageBotsAlongSegment(origin, impact, event.kind === "shuriken" ? 1.15 : 0.72, damage, attackerId);
+      }
     });
     const segment = target.clone().sub(origin);
     const lengthSq = segment.lengthSq();
     const playerPosition = this.player.position.clone().add(new THREE.Vector3(0, 1, 0));
     const progress = lengthSq === 0 ? 0 : THREE.MathUtils.clamp(playerPosition.clone().sub(origin).dot(segment) / lengthSq, 0, 1);
     const distance = origin.clone().addScaledVector(segment, progress).distanceTo(playerPosition);
-    const damage = event.kind === "rocket" ? 60 : event.kind === "arrow" ? 45 : event.kind === "shuriken" ? 35 : event.kind === "roller" ? 40 : 28;
+    const damage = event.kind === "rocket" ? 50 : event.kind === "arrow" ? 16
+      : event.kind === "shuriken" ? 13 : event.kind === "roller" ? 12 : 12;
     if (event.kind === "rocket") {
       const impactDistance = target.distanceTo(playerPosition);
-      if (impactDistance < 5.5) this.damageMultiplayerPlayer(attackerId, impactDistance < 1.6 ? damage : 35);
+      if (impactDistance < 5.5) this.damageMultiplayerPlayer(attackerId, impactDistance < 1.6 ? damage : 22);
     } else {
       const hitRadius = event.kind === "roller" ? 2 : 1.4;
       if (distance < hitRadius) this.damageMultiplayerPlayer(attackerId, damage);
@@ -783,18 +911,29 @@ export class Game {
 
   private vehicleImpactDamage(vehicle: VehicleId): number {
     const damage: Record<VehicleId, number> = {
-      car: 25, gunner: 30, tank: 50, bus: 45, mower: 30, plower: 35, harvester: 40,
+      car: 12, gunner: 16, tank: 25, bus: 20, mower: 12, plower: 16, harvester: 18,
     };
     return damage[vehicle];
   }
 
   private damageMultiplayerPlayer(killerId: string, damage: number): void {
     if (this.gameMode !== "multiplayer" || this.multiplayerHealth <= 0) return;
-    this.multiplayerHealth = Math.max(0, this.multiplayerHealth - damage);
+    this.multiplayerHealth = Math.max(0, this.multiplayerHealth - Math.min(50, Math.max(0, damage)));
     this.ui.updateMultiplayerHud(this.multiplayerHealth, this.remotePlayers.size + 1);
     if (this.multiplayerHealth > 0) return;
-    const stolenGrass = this.multiplayerSharedGrass ? 0 : this.blades;
-    if (stolenGrass > 0) this.blades = 0;
+    const stolenGrass = this.multiplayerSharedGrass ? 0 : Math.floor(this.blades);
+    if (!this.multiplayerSharedGrass) this.blades = 0;
+    this.deaths += 1;
+    const killerBot = killerId.startsWith("bot:") ? this.bots.get(killerId.slice(4)) : undefined;
+    if (killerBot) killerBot.kills += 1;
+    if (killerBot && !this.multiplayerSharedGrass) {
+      killerBot.blades = Math.floor(killerBot.blades + stolenGrass);
+    }
+    else if (killerId === this.multiplayer?.userId) this.kills += 1;
+    else {
+      const remoteKiller = this.remotePlayers.get(killerId);
+      if (remoteKiller) remoteKiller.state.kills += 1;
+    }
     this.multiplayer?.send({
       type: "knockout",
       victim: this.multiplayer.userId,
@@ -802,6 +941,7 @@ export class Game {
       victimName: this.multiplayerName,
       stolenGrass,
     });
+    if (this.botLoseItemsOnDeath) this.clearPlayerLoadout();
     this.respawnMultiplayer(killerId);
   }
 
@@ -812,7 +952,7 @@ export class Game {
       : new THREE.Vector3();
     const equipped = this.equipped;
     this.player.reset();
-    this.player.setTool(equipped);
+    this.player.setTool(this.inventory.has(equipped ?? "medkit") ? equipped : null);
     this.player.position.copy(position);
     this.multiplayerHealth = 100;
     this.state = "playing";
@@ -822,6 +962,19 @@ export class Game {
     this.ui.updateMultiplayerHud(this.multiplayerHealth, this.remotePlayers.size + 1);
     this.ui.announce("You were knocked out. Back in the field!");
     this.sendNetworkProfile();
+  }
+
+  private clearPlayerLoadout(): void {
+    this.inventory.clear();
+    this.pendingPurchases.clear();
+    this.upgrades.clear();
+    this.medkitCount = 0;
+    this.equipped = null;
+    this.player.setTool(null);
+    this.player.setTorchEnabled(false);
+    this.ui.setVehicleMode(null);
+    this.ui.setToolAvailable(this.toolActionLabel());
+    this.updateShop();
   }
 
   private checkMultiplayerMilestone(): void {
@@ -862,6 +1015,7 @@ export class Game {
   private updateMultiplayer(delta: number): void {
     if (this.gameMode !== "multiplayer" || !this.multiplayer) return;
     this.networkUpdateElapsed += delta;
+    this.leaderboardElapsed += delta;
     for (const [userId, remote] of this.remotePlayers) {
       const cooldown = Math.max(0, (this.vehicleDamageCooldowns.get(userId) ?? 0) - delta);
       const distance = this.player.position.distanceToSquared(new THREE.Vector3(remote.state.x, 0, remote.state.z));
@@ -876,6 +1030,33 @@ export class Game {
     if (this.networkUpdateElapsed >= 0.1) {
       this.networkUpdateElapsed = 0;
       this.multiplayer.send({ type: "player", state: this.createNetworkPlayer() });
+      if (this.multiplayer.isHost) {
+        for (const bot of this.bots.values()) {
+          this.multiplayer.send({
+            type: "botState",
+            id: bot.id,
+            state: {
+              name: bot.name,
+              x: bot.player.position.x,
+              z: bot.player.position.z,
+              yaw: bot.player.root.rotation.y,
+              hp: bot.respawnElapsed > 0 ? 0 : bot.health,
+              blades: Math.floor(bot.blades),
+              equipped: bot.player.selectedTool,
+              growth: bot.growth,
+              vehicle: bot.player.vehicleKind,
+              driving: bot.player.isDriving,
+              speed: bot.player.speed,
+              kills: bot.kills,
+              deaths: bot.deaths,
+            },
+          });
+        }
+      }
+      if (this.leaderboardElapsed >= 0.25) {
+        this.leaderboardElapsed = 0;
+        this.updateLeaderboard();
+      }
     }
     if (this.multiplayer.isHost) {
       this.worldClockElapsed += delta;
@@ -1008,8 +1189,9 @@ export class Game {
   }
 
   private addGrass(amount: number, broadcast = true): void {
+    amount = Math.trunc(amount);
     if (amount === 0 || this.state !== "playing") return;
-    this.blades = Math.max(0, this.blades + amount);
+    this.blades = Math.max(0, Math.floor(this.blades + amount));
     if (this.gameMode === "multiplayer" && broadcast && this.multiplayerSharedGrass) {
       this.multiplayer?.send({ type: "currency", amount });
     }
@@ -1271,7 +1453,7 @@ export class Game {
         target: [impact.x, impact.y + 1, impact.z],
       });
       this.harvestAt(impact, radius, 2.4, this.player.forward);
-      this.damageBotsNear(impact, radius, 34);
+      this.damageBotsNear(impact, radius, 20);
     } else if (this.equipped === "blaster") {
       this.launchWeapon("bullet");
     } else if (this.equipped === "rocket") {
@@ -1293,15 +1475,21 @@ export class Game {
       const rightEnd = center.clone().addScaledVector(right, radius);
       const result = this.field.harvestAlongSegment(left, rightEnd, 0.85, 2.5);
       this.rewardForHarvest(result, center, radius * 2, 2.5);
-      this.damageBotsAlongSegment(left, rightEnd, 0.85, 42);
+      this.damageBotsAlongSegment(left, rightEnd, 0.85, 12);
       if (this.totalUpgradeLevels() >= SCENERY_BREAK_UPGRADES) {
         this.addGrass(this.field.harvestSceneryNear(center, radius));
       }
     } else if (!this.equipped) {
       this.player.punchBare();
       const impact = this.player.position.clone().addScaledVector(this.player.forward, 1);
+      this.multiplayer?.send({
+        type: "melee",
+        kind: "fist",
+        origin: [this.player.position.x, this.player.position.y + 1, this.player.position.z],
+        target: [impact.x, impact.y + 1, impact.z],
+      });
       this.harvestAt(impact, 0.9, 1.25, this.player.forward);
-      this.damageBotsNear(impact, 0.9, 8);
+      this.damageBotsNear(impact, 0.9, 10);
     }
   }
 
@@ -1353,7 +1541,9 @@ export class Game {
     const origin = this.player.aimPosition;
     const direction = this.player.forward.clone();
     const maxDistance = kind === "rocket" || kind === "arrow" || kind === "shuriken" ? 36 : 24;
-    const botTarget = this.gameMode === "bot" ? this.findBotShotTarget(origin, direction, maxDistance) : null;
+    const botTarget = this.gameMode === "bot" || this.gameMode === "multiplayer" && this.multiplayer?.isHost
+      ? this.findBotShotTarget(origin, direction, maxDistance)
+      : null;
     const grassTarget = this.field.findShotTarget(origin, direction, maxDistance);
     const target = botTarget?.position ?? grassTarget ?? origin.clone().addScaledVector(direction, maxDistance);
     if (!grassTarget) target.y = 0.45;
@@ -1377,7 +1567,7 @@ export class Game {
           : this.field.harvestNear(impact, kind === "shuriken" ? 1.7 : 1.2, force, shotDirection);
         const radius = kind === "rocket" ? 7.5 + ((upgrade?.radius ?? 1) - 1) * 0.65 : kind === "shuriken" ? 1.7 : 1.2;
         this.rewardForHarvest(result, impact, radius, kind === "rocket" ? 3.8 : force);
-        const damage = kind === "rocket" ? 58 : kind === "arrow" ? 42 : kind === "shuriken" ? 32 : 24;
+        const damage = kind === "rocket" ? 50 : kind === "arrow" ? 16 : kind === "shuriken" ? 13 : 12;
         if (kind === "rocket") this.damageBotsNear(impact, radius, damage);
         else this.damageBotsAlongSegment(origin, impact, kind === "shuriken" ? 1.15 : 0.72, damage);
         if (result.count === 0) this.ui.announce(kind === "rocket" ? "Rocket impact!" : "Shot missed the grass.");
@@ -1416,6 +1606,7 @@ export class Game {
   }
 
   private toolActionLabel(): string | null {
+    if (!this.equipped && (this.gameMode === "multiplayer" || this.gameMode === "bot")) return "Punch";
     if (this.player.isDriving) {
       if (this.player.vehicleKind === "tank") return "Fire rockets";
       if (this.player.vehicleKind === "gunner") return "Fire blaster";
@@ -1555,8 +1746,14 @@ export class Game {
 
       if (this.state === "playing") {
         const fieldLocations = this.gameMode === "multiplayer"
-          ? [this.player.position, ...Array.from(this.remotePlayers.values(), (remote) => new THREE.Vector3(remote.state.x, 0, remote.state.z))]
-          : this.player.position;
+          ? [
+            this.player.position,
+            ...Array.from(this.remotePlayers.values(), (remote) => new THREE.Vector3(remote.state.x, 0, remote.state.z)),
+            ...(this.multiplayer?.isHost ? Array.from(this.bots.values(), (bot) => bot.player.position) : []),
+          ]
+          : this.gameMode === "bot"
+            ? [this.player.position, ...Array.from(this.bots.values(), (bot) => bot.player.position)]
+            : this.player.position;
         this.field.updateAround(fieldLocations);
         this.updateDayCycle();
         this.updateRemotePlayers(delta);
@@ -1573,7 +1770,9 @@ export class Game {
           );
         }
         this.updateMultiplayer(delta);
-        if (this.gameMode === "bot") this.updateBots(delta);
+        if (this.gameMode === "bot" || this.gameMode === "multiplayer" && this.multiplayer?.isHost && this.bots.size > 0) {
+          this.updateBots(delta);
+        }
         if (this.bowChargeElapsed >= 0) {
           this.bowChargeElapsed += delta;
           const chargeTime = 1.2 / (this.upgrades.get("bow")?.speed ?? 1);
@@ -1705,10 +1904,10 @@ export class Game {
       bot.investmentElapsed -= delta;
       bot.incomeElapsed += delta;
       if (bot.passiveIncome > 0 && bot.incomeElapsed >= 1) {
-        const income = bot.passiveIncome * bot.incomeElapsed / 60;
-        bot.blades += income;
-        if (bot.sharedGrass) this.addGrass(income, false);
-        bot.incomeElapsed = 0;
+        const income = Math.floor(bot.passiveIncome * bot.incomeElapsed / 60);
+        bot.incomeElapsed -= income * 60 / bot.passiveIncome;
+        bot.blades = Math.floor(bot.blades + income);
+        if (bot.sharedGrass) this.addGrass(income, this.gameMode === "multiplayer");
       }
       bot.attackCooldown = Math.max(0, bot.attackCooldown - delta);
       compassPlayers.push({ x: bot.player.position.x, z: bot.player.position.z, color: bot.color });
@@ -1736,26 +1935,55 @@ export class Game {
         const foragingRadius = bot.intelligence === "expert" ? 22 : bot.intelligence === "smart" ? 16 : 10;
         const availableGrass = this.field.findGrassTarget(bot.player.position, foragingRadius);
         bot.target.copy(availableGrass ?? formationTarget);
-        const friendlyRadius = CHUNK_LIMITS.friendly;
-        const hostileRadius = CHUNK_LIMITS.hostile;
-        const followRadius = bot.hostile ? hostileRadius : friendlyRadius;
+        const followRadius = bot.hostile ? CHUNK_LIMITS.hostile : CHUNK_LIMITS.friendly;
         if (playerDistance > followRadius) bot.target.copy(formationTarget);
-        if (!bot.hostile && playerDistance < 12) {
-          bot.target.copy(availableGrass ?? bot.player.position);
-        }
-        if (bot.hostile && bot.graceElapsed <= 0 && playerDistance < CHUNK_LIMITS.hostileRange) {
-          bot.engaged = true;
-          bot.engagementElapsed = bot.intelligence === "expert"
-            ? 5 + Math.random() * 4
-            : bot.intelligence === "smart"
-              ? 3 + Math.random() * 3
-              : 4;
-          bot.hitsInExchange = 0;
-          bot.exchangeLimit = bot.intelligence === "expert"
-            ? 2 + Math.floor(Math.random() * 4)
-            : bot.intelligence === "smart"
-              ? 1 + Math.floor(Math.random() * 4)
-              : 1 + Math.floor(Math.random() * 2);
+        const previousCombatTargetId = bot.combatTargetId;
+        bot.combatTargetId = null;
+        if (!bot.hostile && playerDistance < 12) bot.target.copy(availableGrass ?? bot.player.position);
+        if (bot.hostile && bot.graceElapsed <= 0) {
+          let closest = playerDistance <= CHUNK_LIMITS.hostileRange
+            ? { id: "player", position: this.player.position, distance: playerDistance }
+            : null as { id: string; position: THREE.Vector3; distance: number } | null;
+          if (this.gameMode === "multiplayer") {
+            for (const [userId, remote] of this.remotePlayers) {
+              if (userId.startsWith("bot:") || remote.state.hp <= 0) continue;
+              const position = new THREE.Vector3(remote.state.x, 0, remote.state.z);
+              const distance = bot.player.position.distanceTo(position);
+              if (distance <= CHUNK_LIMITS.hostileRange && (!closest || distance < closest.distance)) {
+                closest = { id: userId, position, distance };
+              }
+            }
+          }
+          for (const other of this.bots.values()) {
+            if (other === bot || other.respawnElapsed > 0 || !other.hostile) continue;
+            const distance = bot.player.position.distanceTo(other.player.position);
+            if (distance <= CHUNK_LIMITS.hostileRange && (!closest || distance < closest.distance)) {
+              closest = { id: other.id, position: other.player.position, distance };
+            }
+          }
+          if (closest) {
+            bot.combatTargetId = closest.id;
+            bot.target.copy(closest.position);
+            const melee = !bot.ownedItems.has("blaster") && !bot.ownedItems.has("rocket")
+              && !bot.ownedItems.has("shuriken") && !bot.ownedItems.has("bow")
+              && !bot.ownedItems.has("gunner") && !bot.ownedItems.has("tank");
+            const approachDistance = melee ? 1.25 : 7;
+            const toward = bot.player.position.clone().sub(closest.position).setY(0);
+            if (toward.lengthSq() === 0) toward.set(1, 0, 0);
+            bot.target.copy(closest.position).addScaledVector(toward.normalize(), approachDistance);
+            if (!bot.engaged || previousCombatTargetId !== closest.id) {
+              bot.engaged = true;
+              bot.engagementElapsed = bot.intelligence === "expert"
+                ? 5 + Math.random() * 4
+                : bot.intelligence === "smart" ? 3 + Math.random() * 3 : 4;
+              bot.hitsInExchange = 0;
+              bot.exchangeLimit = bot.intelligence === "expert"
+                ? 2 + Math.floor(Math.random() * 4)
+                : bot.intelligence === "smart" ? 1 + Math.floor(Math.random() * 4) : 1 + Math.floor(Math.random() * 2);
+            }
+          } else {
+            bot.engaged = false;
+          }
         }
       }
       const currentWeapon = weapons[bot.tier];
@@ -1765,13 +1993,13 @@ export class Game {
       const speedLevel = intelligenceScale * Math.pow(1.08, sandalLevel - 1);
       const selectedTool = bot.cycledTool && bot.ownedItems.has(bot.cycledTool)
         ? bot.cycledTool
-        : this.chooseBotTool(bot, currentWeapon.tool);
+        : this.chooseBotTool(bot, bot.ownedItems.has(currentWeapon.tool) ? currentWeapon.tool : null);
       bot.player.setWalkSpeedMultiplier(speedLevel);
-      const vehicleUpgrade = bot.upgrades.get(selectedTool)?.velocity ?? 1;
+      const vehicleUpgrade = selectedTool ? bot.upgrades.get(selectedTool)?.velocity ?? 1 : 1;
       const vehicleBaseSpeed: Partial<Record<ToolId, number>> = {
         car: 15, gunner: 13, tank: 9, bus: 11, mower: 4, plower: 5, harvester: 7,
       };
-      const baseSpeed = vehicleBaseSpeed[selectedTool] ?? 15;
+      const baseSpeed = selectedTool ? vehicleBaseSpeed[selectedTool] ?? 15 : 15;
       const vehicleSpeed = 0.3 + speedLevel * 0.35 + (vehicleUpgrade - 1) * 0.025;
       bot.player.setVehicleSpeedMultiplier(Math.min(6.5 / baseSpeed, vehicleSpeed));
       bot.player.setTorchEnabled(bot.ownedItems.has("torch"), bot.upgrades.get("torch")?.torch ?? 1);
@@ -1779,9 +2007,11 @@ export class Game {
       const selectedVehicle = selectedTool === "car" || selectedTool === "gunner" || selectedTool === "tank"
         || selectedTool === "bus" || selectedTool === "mower" || selectedTool === "plower" || selectedTool === "harvester";
       if (selectedVehicle && !bot.player.isDriving) bot.player.toggleDriving();
+      else if (!selectedVehicle && bot.player.isDriving) bot.player.toggleDriving();
       const toTarget = bot.target.clone().sub(bot.player.position);
       const targetDistance = toTarget.length();
-      const playerDistance = bot.player.position.distanceTo(this.player.position);
+      const combatTarget = this.getBotCombatTarget(bot);
+      const combatDistance = combatTarget ? bot.player.position.distanceTo(combatTarget.position) : Infinity;
       let moveX = targetDistance > 1.8 ? toTarget.x / targetDistance : 0;
       let moveZ = targetDistance > 1.8 ? toTarget.z / targetDistance : 0;
       let trickJump = false;
@@ -1802,8 +2032,8 @@ export class Game {
         }
       }
       const signedAngle = Math.atan2(moveX, moveZ);
-      bot.aimAngle = bot.hostile && playerDistance < 26
-        ? Math.atan2(this.player.position.x - bot.player.position.x, this.player.position.z - bot.player.position.z)
+      bot.aimAngle = bot.hostile && combatTarget
+        ? Math.atan2(combatTarget.position.x - bot.player.position.x, combatTarget.position.z - bot.player.position.z)
         : signedAngle;
       bot.player.setWalkSpeedMultiplier(speedLevel);
       const previousBotPosition = bot.player.position.clone();
@@ -1826,9 +2056,21 @@ export class Game {
         (2 + bot.tier * 0.35) * shearMultiplier,
       );
       if (result.count > 0) {
-        const reward = result.blades * (1 + Math.max(0, bot.tier - 1) * 0.35);
-        bot.blades += reward;
+        const reward = Math.floor(result.blades * (1 + Math.max(0, bot.tier - 1) * 0.35));
+        bot.blades = Math.floor(bot.blades + reward);
         if (bot.sharedGrass) this.addGrass(reward, false);
+        if (this.gameMode === "multiplayer") {
+          this.multiplayer?.send({
+            type: "harvest",
+            x: previousBotPosition.x,
+            z: previousBotPosition.z,
+            endX: bot.player.position.x,
+            endZ: bot.player.position.z,
+            radius: harvestRadius,
+            force: 2 + bot.tier * 0.35,
+            amount: reward,
+          });
+        }
       }
       const distanceTravelled = bot.player.position.distanceTo(previousBotPosition);
       if (targetDistance > harvestRadius && distanceTravelled < delta * 0.5) bot.stuckElapsed += delta;
@@ -1856,84 +2098,125 @@ export class Game {
 
       const engagementRange = bot.hostility === "hard" ? 28 : bot.hostility === "medium" ? 20 : 12;
       if (bot.hostile && bot.graceElapsed <= 0 && bot.engaged
-        && playerDistance < engagementRange && bot.hitsInExchange < bot.exchangeLimit
+        && combatTarget && combatDistance < engagementRange && bot.hitsInExchange < bot.exchangeLimit
         && bot.attackCooldown <= 0) {
         const difficultyRate = bot.hostility === "hard" ? 1 : bot.hostility === "medium" ? 0.78 : 0.56;
         const intelligenceRate = bot.intelligence === "expert" ? 0.55 : bot.intelligence === "smart" ? 0.78 : 1;
-        const weaponUpgrade = bot.upgrades.get(selectedTool);
-        const shotInterval = (bot.tier >= 4 ? 1.05 : bot.tier >= 2 ? 1.25 : 0.9)
+        const weaponUpgrade = selectedTool ? bot.upgrades.get(selectedTool) : undefined;
+        const shotInterval = (bot.tier >= 4 ? 1.05 : bot.tier >= 2 ? 1.25 : 1.35)
           * intelligenceRate / (difficultyRate * (weaponUpgrade?.speed ?? 1));
         bot.attackCooldown = shotInterval;
         bot.player.setFacing(bot.aimAngle);
         bot.hitsInExchange += 1;
-        if (selectedTool === "gloves") {
-          bot.player.punchBare();
-          if (playerDistance < 1.8) {
-            const accuracy = bot.intelligence === "expert" ? 0.92
-              : bot.intelligence === "smart" ? 0.72 : 0.45;
-            if (Math.random() < accuracy) this.damageBotModePlayer(bot, 8);
-          }
-        } else {
-        const kind: WeaponKind = selectedTool === "bow" ? "arrow"
-          : selectedTool === "shuriken" ? "shuriken"
-            : selectedTool === "rocket" || selectedTool === "tank" ? "rocket" : "bullet";
-        const origin = bot.player.aimPosition;
-        const projectileSpeed = kind === "rocket" ? 13 : 42;
-        const predictionFactor = bot.intelligence === "expert" ? 1 : bot.intelligence === "smart" ? 0.65 : 0.25;
-        const maxLeadTime = kind === "rocket" ? 1.8 : 0.8;
-        const leadTime = Math.min(maxLeadTime, bot.player.position.distanceTo(this.player.position) / projectileSpeed) * predictionFactor;
-        const target = this.player.position.clone()
-          .addScaledVector(this.player.movementVelocity, leadTime)
-          .add(new THREE.Vector3(0, 0.9, 0));
         const accuracy = bot.intelligence === "expert" ? 0.92
           : bot.intelligence === "smart" ? 0.72 : 0.45;
-        if (Math.random() > accuracy) {
-          const miss = bot.intelligence === "expert" ? 1.2 : bot.intelligence === "smart" ? 2.4 : 4.2;
-          target.x += (Math.random() - 0.5) * miss;
-          target.z += (Math.random() - 0.5) * miss;
-        }
-        const baseDamage = kind === "rocket" ? bot.tier >= 4 ? 38 : 26
-          : kind === "arrow" ? 25 : kind === "shuriken" ? 21 : 18;
-        const damage = baseDamage * (weaponUpgrade?.multiplier ?? 1);
-        const shotCount = kind === "arrow" ? 1 : Math.min(8, weaponUpgrade?.shots ?? 1);
-        for (let shot = 0; shot < shotCount; shot += 1) {
-          const spread = shotCount > 1 ? 0.4 + shotCount * 0.12 : 0;
-          const angle = shotCount > 1 ? shot / shotCount * Math.PI * 2 : 0;
-          const shotTarget = target.clone().add(new THREE.Vector3(Math.cos(angle) * spread, 0, Math.sin(angle) * spread));
-          this.projectiles.fire(origin, shotTarget, kind, (impact) => {
-            const radius = kind === "rocket" ? bot.tier >= 4 ? 4.2 : 3 : 1.4;
-            const blast = this.field.harvestNear(impact, radius, bot.tier >= 4 ? 3.4 : 2.8);
-            const reward = blast.blades * (1 + Math.max(0, bot.tier - 1) * 0.35);
-            bot.blades += reward;
-            if (bot.sharedGrass && reward > 0) this.addGrass(reward, false);
-            if (this.player.position.distanceTo(impact) <= radius + this.player.collisionRadius) {
-              this.damageBotModePlayer(bot, damage);
+        const isRangedTool = selectedTool === "blaster" || selectedTool === "rocket"
+          || selectedTool === "shuriken" || selectedTool === "bow"
+          || selectedTool === "gunner" || selectedTool === "tank";
+        if (!isRangedTool) {
+          bot.player.punchBare();
+          if (combatDistance < 1.8 && Math.random() < accuracy) {
+            const damage = selectedTool === "gloves" ? 20 : 10;
+            if (combatTarget.bot) this.damageBot(combatTarget.bot, damage, bot.id);
+            else if (combatTarget.local) this.damageBotModePlayer(bot, damage);
+            else if (combatTarget.remote) {
+              this.multiplayer?.send({ type: "botHit", target: combatTarget.id, botId: bot.id, damage });
             }
-          });
-        }
+          }
+        } else {
+          const kind: WeaponKind = selectedTool === "bow" ? "arrow"
+            : selectedTool === "shuriken" ? "shuriken"
+              : selectedTool === "rocket" || selectedTool === "tank" ? "rocket" : "bullet";
+          const origin = bot.player.aimPosition;
+          const projectileSpeed = kind === "rocket" ? 13 : 42;
+          const predictionFactor = bot.intelligence === "expert" ? 1 : bot.intelligence === "smart" ? 0.65 : 0.25;
+          const leadTime = Math.min(kind === "rocket" ? 1.8 : 0.8, combatDistance / projectileSpeed) * predictionFactor;
+          const target = combatTarget.position.clone().addScaledVector(combatTarget.velocity, leadTime);
+          const miss = bot.intelligence === "expert" ? 1.2 : bot.intelligence === "smart" ? 2.4 : 4.2;
+          if (Math.random() > accuracy) {
+            target.x += (Math.random() - 0.5) * miss;
+            target.z += (Math.random() - 0.5) * miss;
+          }
+          const damage = kind === "rocket" ? 50 : kind === "arrow" ? 16 : kind === "shuriken" ? 13 : 12;
+          const shotCount = kind === "arrow" ? 1 : Math.min(8, weaponUpgrade?.shots ?? 1);
+          for (let shot = 0; shot < shotCount; shot += 1) {
+            const spread = shotCount > 1 ? 0.4 + shotCount * 0.12 : 0;
+            const angle = shotCount > 1 ? shot / shotCount * Math.PI * 2 : 0;
+            const shotTarget = target.clone().add(new THREE.Vector3(Math.cos(angle) * spread, 0, Math.sin(angle) * spread));
+            this.multiplayer?.send({
+              type: "botAttack",
+              id: bot.id,
+              kind,
+              origin: [origin.x, origin.y, origin.z],
+              target: [shotTarget.x, shotTarget.y, shotTarget.z],
+            });
+            this.projectiles.fire(origin, shotTarget, kind, (impact) => {
+              const radius = kind === "rocket" ? 3.5 : kind === "shuriken" ? 1.15 : 0.85;
+              const blast = this.field.harvestNear(impact, radius, 2.8);
+              const reward = Math.floor(blast.blades * (1 + Math.max(0, bot.tier - 1) * 0.35));
+              bot.blades = Math.floor(bot.blades + reward);
+              if (bot.sharedGrass && reward > 0) this.addGrass(reward, false);
+              if (combatTarget.bot && combatTarget.bot.player.position.distanceTo(impact)
+                <= radius + combatTarget.bot.player.collisionRadius) {
+                this.damageBot(combatTarget.bot, damage, bot.id);
+              } else if (combatTarget.local && this.player.position.distanceTo(impact)
+                <= radius + this.player.collisionRadius) {
+                this.damageBotModePlayer(bot, damage);
+              } else if (combatTarget.remote && combatTarget.remote.player.position.distanceTo(impact)
+                <= radius + combatTarget.remote.player.collisionRadius) {
+                this.multiplayer?.send({ type: "botHit", target: combatTarget.id, botId: bot.id, damage });
+              }
+              if (this.gameMode === "multiplayer" && blast.count > 0) {
+                this.multiplayer?.send({
+                  type: "harvest",
+                  x: impact.x, z: impact.z, radius, force: 2.8, amount: reward,
+                });
+              }
+            });
+          }
         }
       }
+      const localDistance = bot.player.position.distanceTo(this.player.position);
       if (this.player.isDriving && bot.contactCooldown <= 0
-        && bot.player.position.distanceTo(this.player.position) < this.player.collisionRadius + 1.1) {
-        this.damageBot(bot, this.player.vehicleKind === "tank" ? 50 : 30);
+        && localDistance < this.player.collisionRadius + 1.1) {
+        this.damageBot(bot, this.player.vehicleKind === "tank" ? 25 : 15, this.multiplayer?.userId ?? "player");
         bot.contactCooldown = 0.8;
       }
-      if (bot.hostile && bot.player.isDriving && bot.graceElapsed <= 0
-        && bot.player.position.distanceTo(this.player.position) < bot.player.collisionRadius + 1.1
-        && bot.attackCooldown <= 0) {
+      if (bot.hostile && bot.player.isDriving && combatTarget && bot.graceElapsed <= 0
+        && combatTarget.bot && bot.player.position.distanceTo(combatTarget.bot.player.position)
+          < bot.player.collisionRadius + combatTarget.bot.player.collisionRadius
+        && bot.hitsInExchange < bot.exchangeLimit && bot.attackCooldown <= 0) {
         bot.attackCooldown = 1.2;
         bot.hitsInExchange += 1;
-        this.damageBotModePlayer(bot, 14);
+        const hit = bot.intelligence === "expert" ? 0.92 : bot.intelligence === "smart" ? 0.72 : 0.45;
+        if (Math.random() < hit) this.damageBot(combatTarget.bot, 20, bot.id);
+      } else if (bot.hostile && bot.player.isDriving && combatTarget?.remote && bot.graceElapsed <= 0
+        && bot.player.position.distanceTo(combatTarget.remote.player.position)
+          < bot.player.collisionRadius + combatTarget.remote.player.collisionRadius
+        && bot.hitsInExchange < bot.exchangeLimit && bot.attackCooldown <= 0) {
+        bot.attackCooldown = 1.2;
+        bot.hitsInExchange += 1;
+        this.multiplayer?.send({ type: "botHit", target: combatTarget.id, botId: bot.id, damage: 20 });
+      } else if (bot.hostile && bot.player.isDriving && combatTarget?.local && bot.graceElapsed <= 0
+        && bot.player.position.distanceTo(this.player.position)
+          < bot.player.collisionRadius + this.player.collisionRadius
+        && bot.hitsInExchange < bot.exchangeLimit && bot.attackCooldown <= 0) {
+        bot.attackCooldown = 1.2;
+        bot.hitsInExchange += 1;
+        this.damageBotModePlayer(bot, 20);
       }
     }
-    this.ui.updateLeaderboard([
-      { name: this.multiplayerName || "You", blades: this.botSharedGrass ? this.blades : this.blades, color: "#c7ed8a" },
-      ...Array.from(this.bots.values(), (bot) => ({
-        name: bot.name,
-        blades: bot.sharedGrass ? bot.blades : bot.blades,
-        color: bot.color,
-      })),
-    ], true);
+    if (this.gameMode === "bot") {
+      this.leaderboardElapsed += delta;
+      if (this.leaderboardElapsed >= 0.25) {
+        this.leaderboardElapsed = 0;
+        this.updateLeaderboard();
+      }
+    }
+    for (const [userId, remote] of this.remotePlayers) {
+      if (userId.startsWith("bot:")) continue;
+      compassPlayers.push({ x: remote.state.x, z: remote.state.z, color: "#72c7ff" });
+    }
     this.ui.updateCompass(
       Math.atan2(this.player.forward.x, -this.player.forward.z),
       compassPlayers,
@@ -1941,24 +2224,104 @@ export class Game {
     );
   }
 
+  private updateLeaderboard(): void {
+    const shared = this.gameMode === "multiplayer" ? this.multiplayerSharedGrass : this.botSharedGrass;
+    const entries = [{
+      name: this.multiplayerName || "You",
+      blades: this.blades,
+      kills: this.kills,
+      deaths: this.deaths,
+      color: "#c7ed8a",
+    }];
+    for (const [userId, remote] of this.remotePlayers) {
+      entries.push({
+        name: remote.state.name,
+        blades: shared ? this.blades : remote.state.blades,
+        kills: remote.state.kills,
+        deaths: remote.state.deaths,
+        color: userId.startsWith("bot:") ? "#d8e16c" : "#72c7ff",
+      });
+    }
+    if (this.gameMode === "bot" || this.multiplayer?.isHost) {
+      for (const bot of this.bots.values()) {
+        entries.push({
+          name: bot.name,
+          blades: shared ? this.blades : bot.blades,
+          kills: bot.kills,
+          deaths: bot.deaths,
+          color: bot.color,
+        });
+      }
+    }
+    this.ui.updateLeaderboard(entries, true);
+    if (this.gameMode === "multiplayer" || this.gameMode === "bot") {
+      this.ui.updateMultiplayerHud(
+        this.multiplayerHealth,
+        1 + this.remotePlayers.size + (this.gameMode === "bot" || this.multiplayer?.isHost ? this.bots.size : 0),
+      );
+    }
+  }
+
+  private getBotCombatTarget(bot: BotPlayer): BotCombatTarget | null {
+    const id = bot.combatTargetId;
+    if (!id) return null;
+    if (id === "player") {
+      if (this.gameMode === "multiplayer" && !this.multiplayer?.isHost) return null;
+      return {
+        id,
+        position: this.player.position.clone().add(new THREE.Vector3(0, 0.9, 0)),
+        velocity: this.player.movementVelocity,
+        local: true,
+      };
+    }
+    const targetBot = this.bots.get(id);
+    if (targetBot) {
+      if (targetBot.respawnElapsed > 0) return null;
+      return {
+        id,
+        position: targetBot.player.position.clone().add(new THREE.Vector3(0, 0.9, 0)),
+        velocity: targetBot.player.movementVelocity,
+        local: false,
+        bot: targetBot,
+      };
+    }
+    const remote = this.remotePlayers.get(id);
+    if (!remote || remote.state.hp <= 0) return null;
+    return {
+      id,
+      position: new THREE.Vector3(remote.state.x, 0.9, remote.state.z),
+      velocity: new THREE.Vector3(),
+      local: false,
+      remote,
+    };
+  }
+
   private damageBotModePlayer(bot: BotPlayer, damage: number, accidental = false): void {
+    if (this.gameMode === "multiplayer" && this.multiplayer?.isHost) {
+      this.damageMultiplayerPlayer(`bot:${bot.id}`, damage);
+      return;
+    }
     if (this.gameMode !== "bot" || this.multiplayerHealth <= 0) return;
-    this.multiplayerHealth = Math.max(0, this.multiplayerHealth - damage);
+    this.multiplayerHealth = Math.max(0, this.multiplayerHealth - Math.min(50, Math.max(0, damage)));
     this.ui.updateMultiplayerHud(this.multiplayerHealth, this.bots.size + 1);
     if (accidental) this.ui.announce(`${bot.name} bumped into you.`);
     if (this.multiplayerHealth > 0) return;
     if (!this.botSharedGrass) {
-      bot.blades += this.blades;
+      bot.blades = Math.floor(bot.blades + this.blades);
       this.blades = 0;
     }
+    this.deaths += 1;
+    bot.kills += 1;
+    if (this.botLoseItemsOnDeath) this.clearPlayerLoadout();
     this.multiplayerHealth = 100;
     this.player.position.set(bot.player.position.x + 2.5, 0, bot.player.position.z + 2.5);
     this.field.updateAround(this.player.position);
     this.ui.updateMultiplayerHud(this.multiplayerHealth, this.bots.size + 1);
     this.ui.announce(`${bot.name} knocked you out. Back in the field!`);
+    this.updateLeaderboard();
   }
 
-  private chooseBotTool(bot: BotPlayer, fallback: ToolId): ToolId {
+  private chooseBotTool(bot: BotPlayer, fallback: ToolId | null): ToolId | null {
     if (bot.hostile) {
       if (bot.ownedItems.has("tank")) return "tank";
       if (bot.ownedItems.has("gunner")) return "gunner";
@@ -2006,7 +2369,7 @@ export class Game {
     if (nextItem) {
       const cost = Math.ceil(nextItem.price * priceScale);
       if (bot.sharedGrass) {
-        this.addGrass(-cost, false);
+        this.addGrass(-cost, this.gameMode === "multiplayer");
       } else {
         bot.blades = Math.max(0, bot.blades - cost);
       }
@@ -2039,7 +2402,7 @@ export class Game {
         const cost = Math.ceil(150 * level[key] ** 2 * priceScale);
         if ((bot.sharedGrass ? this.blades : bot.blades) < cost) continue;
         if (bot.sharedGrass) {
-          this.addGrass(-cost, false);
+          this.addGrass(-cost, this.gameMode === "multiplayer");
         } else {
           bot.blades = Math.max(0, bot.blades - cost);
         }
@@ -2076,8 +2439,8 @@ export class Game {
     origin: THREE.Vector3,
     direction: THREE.Vector3,
     maxDistance: number,
-  ): { bot: BotPlayer; position: THREE.Vector3 } | null {
-    let nearest: { bot: BotPlayer; position: THREE.Vector3; distance: number } | null = null;
+  ): { bot?: BotPlayer; position: THREE.Vector3 } | null {
+    let nearest: { bot?: BotPlayer; position: THREE.Vector3; distance: number } | null = null;
     for (const bot of this.bots.values()) {
       if (bot.respawnElapsed > 0) continue;
       const target = bot.player.position.clone().add(new THREE.Vector3(0, 1, 0));
@@ -2088,19 +2451,40 @@ export class Game {
       if (across > 1.15 || nearest && along >= nearest.distance) continue;
       nearest = { bot, position: target, distance: along };
     }
+    for (const [id, remote] of this.remotePlayers) {
+      if (!id.startsWith("bot:") || remote.state.hp <= 0) continue;
+      const target = new THREE.Vector3(remote.state.x, 1, remote.state.z);
+      const offset = target.clone().sub(origin);
+      const along = offset.dot(direction);
+      if (along <= 0 || along > maxDistance) continue;
+      const across = offset.addScaledVector(direction, -along).length();
+      if (across > 1.15 || nearest && along >= nearest.distance) continue;
+      nearest = { position: target, distance: along };
+    }
     return nearest;
   }
 
-  private damageBotsNear(position: THREE.Vector3, radius: number, damage: number): void {
+  private damageBotsNear(
+    position: THREE.Vector3,
+    radius: number,
+    damage: number,
+    killerId = this.multiplayer?.userId ?? "player",
+  ): void {
     for (const bot of this.bots.values()) {
       if (bot.respawnElapsed > 0) continue;
       if (bot.player.position.distanceTo(position) <= radius + bot.player.collisionRadius) {
-        this.damageBot(bot, damage);
+        this.damageBot(bot, damage, killerId);
       }
     }
   }
 
-  private damageBotsAlongSegment(start: THREE.Vector3, end: THREE.Vector3, radius: number, damage: number): void {
+  private damageBotsAlongSegment(
+    start: THREE.Vector3,
+    end: THREE.Vector3,
+    radius: number,
+    damage: number,
+    killerId = this.multiplayer?.userId ?? "player",
+  ): void {
     const segment = end.clone().sub(start);
     const lengthSquared = segment.lengthSq();
     for (const bot of this.bots.values()) {
@@ -2109,23 +2493,52 @@ export class Game {
       const progress = lengthSquared === 0 ? 0 : THREE.MathUtils.clamp(offset.dot(segment) / lengthSquared, 0, 1);
       const nearest = start.clone().addScaledVector(segment, progress);
       if (nearest.distanceTo(bot.player.position.clone().add(new THREE.Vector3(0, 1, 0))) <= radius + 0.45) {
-        this.damageBot(bot, damage);
+        this.damageBot(bot, damage, killerId);
       }
     }
   }
 
-  private damageBot(bot: BotPlayer, damage: number): void {
-    if (this.gameMode !== "bot" || bot.respawnElapsed > 0) return;
-    bot.health = Math.max(0, bot.health - damage);
+  private damageBot(bot: BotPlayer, damage: number, killerId = "player"): void {
+    if (this.gameMode !== "bot" && !(this.gameMode === "multiplayer" && this.multiplayer?.isHost)) return;
+    if (bot.respawnElapsed > 0) return;
+    bot.health = Math.max(0, bot.health - Math.min(50, Math.max(0, damage)));
     bot.player.setHealthDisplay(bot.health);
     if (bot.health > 0) return;
+    bot.deaths += 1;
     bot.respawnElapsed = 3;
     bot.player.setVisible(false);
-    if (!this.botSharedGrass && bot.blades > 0) {
-      this.addGrass(Math.floor(bot.blades * 0.25), false);
-      bot.blades = Math.floor(bot.blades * 0.5);
+    const stolenGrass = this.botSharedGrass ? 0 : Math.floor(bot.blades);
+    if (!this.botSharedGrass) bot.blades = 0;
+    const killerBot = this.bots.get(killerId);
+    if (killerBot && killerBot !== bot) {
+      killerBot.kills += 1;
+      if (!this.botSharedGrass) killerBot.blades = Math.floor(killerBot.blades + stolenGrass);
+    } else if (killerId === "player" || killerId === this.multiplayer?.userId) {
+      this.kills += 1;
+      if (!this.botSharedGrass && stolenGrass > 0) this.addGrass(stolenGrass, false);
+    } else if (this.gameMode === "multiplayer" && this.multiplayer?.isHost) {
+      const remoteKiller = this.remotePlayers.get(killerId);
+      if (remoteKiller) remoteKiller.state.kills += 1;
+      this.multiplayer.send({
+        type: "knockout",
+        victim: `bot:${bot.id}`,
+        killer: killerId,
+        victimName: bot.name,
+        stolenGrass,
+      });
+    }
+    if (this.botLoseItemsOnDeath) {
+      bot.ownedItems.clear();
+      bot.upgrades.clear();
+      bot.tier = 0;
+      bot.passiveIncome = 0;
+      bot.incomeElapsed = 0;
+      bot.growth = 0;
+      bot.player.setGrowth(0);
+      bot.player.setTool(null);
     }
     this.ui.announce(`${bot.name} was knocked out.`);
+    this.updateLeaderboard();
   }
 
   private updateCamera(delta: number): void {
