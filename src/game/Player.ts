@@ -35,6 +35,7 @@ export class Player {
   private readonly viewTools = new Map<ToolId, THREE.Group>();
   private readonly specialTools = new Map<ToolId, THREE.Group>();
   private readonly torchLight = new THREE.PointLight("#ffe3a1", 0, 25, 2);
+  private readonly torchHeadlamp = new THREE.SpotLight("#fff1b5", 0, 18, Math.PI / 7, 0.55, 1.5);
   private verticalSpeed = 0;
   private grounded = true;
   private driving = false;
@@ -48,6 +49,9 @@ export class Player {
   private punchSpeedMultiplier = 1;
   private walkSpeedMultiplier = 1;
   private sinkingElapsed = -1;
+  private nameplate: THREE.Sprite | null = null;
+  private healthplate: THREE.Sprite | null = null;
+  private healthFill: THREE.Sprite | null = null;
 
   constructor(scene: THREE.Scene) {
     this.createAvatar();
@@ -66,6 +70,9 @@ export class Player {
     this.createHarvester();
     this.createSpecialTools();
     this.torchLight.position.set(0, 1.65, 0.35);
+    this.torchHeadlamp.position.set(0, 1.72, 0.15);
+    this.torchHeadlamp.target.position.set(0, 0.8, 7);
+    this.root.add(this.torchHeadlamp, this.torchHeadlamp.target);
     this.root.add(this.torchLight);
     this.root.add(this.avatar, ...Object.values(this.vehicles));
     scene.add(this.root);
@@ -112,6 +119,10 @@ export class Player {
     return this.velocity.length();
   }
 
+  get movementVelocity(): THREE.Vector3 {
+    return this.velocity.clone();
+  }
+
   get collisionRadius(): number {
     if (this.driving) return this.vehicleKind === "bus" || this.vehicleKind === "harvester" ? 1.55 : this.vehicleKind === "tank" ? 1.1 : 0.9;
     return 0.42 * this.avatar.scale.x;
@@ -137,12 +148,12 @@ export class Player {
 
   setSawLengthMultiplier(multiplier: number): void {
     const scale = Math.max(1, multiplier);
-    this.specialTools.get("saw")?.scale.setScalar(scale);
-    this.viewTools.get("saw")?.scale.setScalar(scale);
+    this.specialTools.get("saw")?.scale.set(1 + (scale - 1) * 0.45, 1 + (scale - 1) * 0.45, 1);
+    this.viewTools.get("saw")?.scale.set(1 + (scale - 1) * 0.45, 1 + (scale - 1) * 0.45, 1);
   }
 
   setVehicleSpeedMultiplier(multiplier: number): void {
-    this.vehicleSpeedMultiplier = Math.max(1, multiplier);
+    this.vehicleSpeedMultiplier = Math.max(0.1, multiplier);
   }
 
   setPunchSpeedMultiplier(multiplier: number): void {
@@ -150,11 +161,12 @@ export class Player {
   }
 
   setWalkSpeedMultiplier(multiplier: number): void {
-    this.walkSpeedMultiplier = Math.max(1, multiplier);
+    this.walkSpeedMultiplier = Math.max(0.1, multiplier);
   }
 
   setTorchEnabled(enabled: boolean, multiplier = 1): void {
-    this.torchLight.intensity = enabled ? 10 * Math.max(1, multiplier) : 0;
+    this.torchLight.intensity = enabled ? 3 * Math.max(1, multiplier) : 0;
+    this.torchHeadlamp.intensity = enabled ? 18 * Math.max(1, multiplier) : 0;
   }
 
   setBowCharge(charge: number): void {
@@ -198,8 +210,64 @@ export class Player {
     this.root.visible = visible;
   }
 
+  setNameplate(name: string, color = "#ffffff"): void {
+    if (this.nameplate) {
+      this.root.remove(this.nameplate);
+      this.nameplate.material.dispose();
+      this.nameplate.material.map?.dispose();
+    }
+    const canvas = document.createElement("canvas");
+    canvas.width = 512;
+    canvas.height = 128;
+    const context = canvas.getContext("2d");
+    if (!context) return;
+    context.clearRect(0, 0, canvas.width, canvas.height);
+    context.fillStyle = "rgba(17, 28, 20, 0.82)";
+    context.roundRect(18, 18, 476, 92, 18);
+    context.fill();
+    context.font = "600 38px sans-serif";
+    context.textAlign = "center";
+    context.textBaseline = "middle";
+    context.fillStyle = color;
+    context.fillText(name, 256, 64);
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.minFilter = THREE.LinearFilter;
+    const material = new THREE.SpriteMaterial({ map: texture, transparent: true, depthTest: false });
+    this.nameplate = new THREE.Sprite(material);
+    this.nameplate.position.set(0, 2.85 + this.avatar.scale.y * 0.15, 0);
+    this.nameplate.scale.set(2.75, 0.68, 1);
+    this.nameplate.renderOrder = 20;
+    this.root.add(this.nameplate);
+  }
+
+  setHealthDisplay(health: number): void {
+    if (!this.healthplate) {
+      this.healthplate = new THREE.Sprite(new THREE.SpriteMaterial({ color: "#18241c", depthTest: false }));
+      this.healthplate.position.set(0, 2.4 + this.avatar.scale.y * 0.15, 0);
+      this.healthplate.scale.set(1.75, 0.28, 1);
+      this.healthplate.renderOrder = 20;
+      this.root.add(this.healthplate);
+      this.healthFill = new THREE.Sprite(new THREE.SpriteMaterial({ color: "#79d36c", depthTest: false }));
+      this.healthFill.position.set(0, this.healthplate.position.y, 0.01);
+      this.healthFill.scale.set(1.55, 0.14, 1);
+      this.healthFill.renderOrder = 21;
+      this.root.add(this.healthFill);
+    }
+    const normalized = THREE.MathUtils.clamp(health / 100, 0, 1);
+    if (!this.healthFill) return;
+    this.healthFill.scale.x = 1.55 * normalized;
+    this.healthFill.position.x = -(1 - normalized) * 0.775;
+    (this.healthFill.material as THREE.SpriteMaterial).color.set(
+      normalized > 0.55 ? "#79d36c" : normalized > 0.25 ? "#edbe58" : "#ed6a59",
+    );
+  }
+
   punch(): void {
     if (this.equipped === "gloves" && !this.driving) this.punchElapsed = 0;
+  }
+
+  punchBare(): void {
+    if (!this.driving) this.punchElapsed = 0;
   }
 
   toggleDriving(): boolean {
@@ -653,6 +721,8 @@ export class Player {
       blade.position.set(Math.cos(index * Math.PI / 2) * 0.2, 0, Math.sin(index * Math.PI / 2) * 0.2);
       shuriken.add(blade);
     }
+    shuriken.position.set(0.48, 1.02, 0.42);
+    shuriken.rotation.z = Math.PI / 4;
     this.addSpecialTool("shuriken", shuriken);
 
     const bow = new THREE.Group();
@@ -662,6 +732,8 @@ export class Player {
     const string = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.82, 0.025), new THREE.MeshStandardMaterial({ color: "#eee6cb" }));
     string.position.x = -0.42;
     bow.add(string);
+    bow.position.set(0.48, 1.02, 0.32);
+    bow.rotation.z = -0.12;
     this.addSpecialTool("bow", bow);
 
     const saw = new THREE.Group();
@@ -670,6 +742,8 @@ export class Player {
     saw.add(sawBlade);
     const handle = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.68, 0.16), wood);
     handle.position.y = -0.45;
+    saw.position.set(0.48, 0.95, 0.55);
+    saw.rotation.y = Math.PI / 2;
     saw.add(handle);
     this.addSpecialTool("saw", saw);
 
@@ -734,7 +808,7 @@ export class Player {
   private applyEquipment(): void {
     this.gloves.visible = this.equipped === "gloves";
     this.shears.visible = this.equipped === "shears" || this.equipped === "saw";
-    this.blaster.visible = this.equipped === "blaster" || this.equipped === "shuriken" || this.equipped === "bow";
+    this.blaster.visible = this.equipped === "blaster";
     this.rocketLauncher.visible = this.equipped === "rocket";
     for (const [id, tool] of this.specialTools) tool.visible = this.equipped === id;
     for (const [id, tool] of this.viewTools) tool.visible = this.equipped === id;
