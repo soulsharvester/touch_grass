@@ -100,6 +100,10 @@ export class Player {
     return this.vehicleKind;
   }
 
+  get selectedTool(): ToolId | null {
+    return this.equipped;
+  }
+
   get aimPosition(): THREE.Vector3 {
     const height = this.driving ? (this.vehicleKind === "tank" ? 1.55 : 1.25) : 1.48;
     const forwardOffset = this.driving ? 2 : 0.28;
