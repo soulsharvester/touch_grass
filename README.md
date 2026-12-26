@@ -19,6 +19,17 @@ npm run build:itch
 
 Upload `touch-grass-itch-compatible.zip` to a new itch.io project, set the project kind to **HTML**, and enable **This file will be played in the browser** for the uploaded ZIP.
 
+## Build a Windows executable
+
+On Windows, build a portable `.exe` with:
+
+```powershell
+npm install
+npm run build:windows
+```
+
+The executable is created in `release`. It includes the game and does not require a separate installer.
+
 ## Controls
 
 - **WASD / arrow keys**: Move
